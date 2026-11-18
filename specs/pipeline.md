@@ -1,0 +1,60 @@
+# Pipeline
+
+Status: Draft
+
+A call's audio path is a pipeline that runs while you are still speaking, not a
+round trip over a finished clip. The legacy app this replaced POSTed a recording
+and waited for a whole reply — simple, and nowhere near fast enough: the user
+hears the microphone close, then several seconds of nothing. So the shapes here
+are all chosen for one thing, that a stage can start before its input is
+finished: partial hypotheses, token deltas, clause-by-clause synthesis, and a
+cancellation that reaches every stage at once because each utterance is its own
+supervised process tree. What the stages must achieve is `specs/latency.md`
+(LAT); how the user drives them is `specs/turn-taking.md` (TURN).
+
+## Requirements
+
+- **PIPE-1** One process owns a call: its socket, its conversation and the
+  utterance trees it starts.
+- **PIPE-2** Each utterance runs in a supervised child of the call, so
+  cancelling that utterance is a shutdown of its subtree and not a flag a stage
+  has to poll.
+- **PIPE-3** Each stage streams: speech to text yields partial and final
+  hypotheses, the model yields text deltas and tool calls, and synthesis yields
+  audio chunks as they are produced.
+- **PIPE-4** A reply is cut at clause boundaries and each clause is synthesized
+  as soon as it is complete, so the first clause is being spoken while later
+  ones are still being written.
+- **PIPE-5** A generation started from a partial hypothesis is abandoned when
+  the final transcript differs from the partial it started on, and no audio from
+  the abandoned generation is played.
+- **PIPE-6** Every stage call is cancellable, and a cancelled call closes its
+  provider's stream rather than leaving it open to be read later.
+- **PIPE-7** A stage failure ends the utterance and not the call: the assistant
+  says the stage failed, and the call returns to listening.
+- **PIPE-8** Each stage stamps a start and an end for every utterance, and the
+  call writes those stamps to its transcript.
+
+## Terms
+
+- **Utterance** — one spoken turn by the user and everything the assistant does
+  in response, from the end of their speech to the end of its audio.
+- **Clause** — a length of reply text that can be spoken on its own: a sentence,
+  or a fragment split at a comma when the sentence is long.
+- **Partial** — a hypothesis from speech to text that a later one may replace.
+- **Final** — the hypothesis for an utterance that the pipeline commits to.
+
+## Implementation
+
+- `lib/voice_assistant/call.ex` — the call process (PIPE-1)
+- `lib/voice_assistant/utterance.ex` — the utterance subtree (PIPE-2, PIPE-6)
+- `lib/voice_assistant/pipeline.ex` — the stages, clause cutting and the stamps
+  (PIPE-3, PIPE-4, PIPE-5, PIPE-8)
+- `lib/voice_assistant/speech/stt.ex`, `speech/tts.ex`,
+  `chat/llm.ex` — the streaming behaviours (PIPE-3, PIPE-6)
+
+## Tests
+
+- No test: PIPE-1 to PIPE-8 — no code yet; the pipeline arrives in phases 2 to
+  5 (`specs/plans/build-order.md`), and each requirement is tested as its phase
+  lands.

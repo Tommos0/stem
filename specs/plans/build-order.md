@@ -1,0 +1,85 @@
+# Build order
+
+A plan, not a spec: no requirement IDs, and nothing here is required behaviour.
+The specs say what the thing does; this says what to build first so that each
+phase is testable on its own.
+
+The order is chosen so that the riskiest thing — the latency budget — is
+measurable before the features that depend on it exist. Phase 2 speaks your own
+words back to you with no model in the loop; if that is not fast enough, no
+amount of later work fixes it.
+
+## 1. Skeleton, lints and fixtures
+
+- `mix phx.new` at the repo root, app `voice_assistant`
+- The two spec lints ported from Elia (`spec_hygiene_test.exs`,
+  `spec_tests_test.exs`, `test/support/spec_lint.ex`), reading this corpus
+- `test/support/fixtures.ex` and the first audio fixtures: a clip of speech and
+  the transcript expected of it (`HARNESS-1`)
+- `mix precommit` green with no application code
+
+Done when: the lints run against `specs/` and pass, and the corpus is honest
+about what is untested.
+
+## 2. Transport, VAD and the state machine
+
+- The WebSocket (`XPORT`), binary frames both ways
+- Server-side VAD and the four states (`TURN-1` to `TURN-4`)
+- An echo provider pair: STT and TTS faked by handing the inbound audio straight
+  to the outbound stream, so a loopback works with no vendor
+- The timing stamps (`PIPE-8`) and the first latency measurement
+
+Done when: you can speak into the browser and hear yourself, the state
+transitions are visible on the page, and the loopback latency is written down.
+
+## 3. Real speech to text, streaming
+
+- The `STT` behaviour (`PROV-3`), the Groq provider, partial and final events
+- The provider's request building tested against an in-process `Plug`
+  (`HARNESS-6`)
+
+Done when: a partial transcript appears while you are still speaking.
+
+## 4. The model, streaming, with tools
+
+- The `LLM` behaviour (`PROV-4`), OpenRouter provider, text deltas
+- Clause cutting (`PIPE-4`) and TTS per clause
+- One tool with a capability grant (`TOOL-1` to `TOOL-5`)
+
+Done when: a reply starts being spoken before the model has finished writing it.
+
+## 5. Barge-in, end to end
+
+- Cancellation is a subtree shutdown (`PIPE-2`, `PIPE-6`, `TURN-4`, `TURN-5`)
+- What an interrupted reply leaves behind (`TURN-6`, `TURN-7`)
+- `LAT-2` asserted by the harness
+
+Done when: talking over the assistant stops it inside 150 ms, every time, and
+the transcript says what was and was not spoken.
+
+## 6. The latency harness as a gate
+
+- Fake providers with configured delays (`HARNESS-2`, `HARNESS-3`)
+- `LAT-1` to `LAT-3` asserted, and failing the suite (`LAT-6`, `LAT-7`)
+
+Done when: a change that adds 300 ms to the pipeline fails `mix precommit`.
+
+## 7. Transcript, access and spend
+
+- The append-only log (`CONV`), the model's context built from it (`CONV-4`)
+- Users, per-user keys, the concurrent-call cap, the spend cap (`AUTH`)
+- A page listing past calls, reading a log back (`CONV-7`)
+
+## 8. More tools, and the uneasy part
+
+- More capabilities, and the jail for the ones that touch the OS (`TOOL-6`)
+- The question the specs leave open: which tools are worth granting to a voice
+  assistant at all, where a mistake is spoken rather than clicked. Settle it
+  with a spec before building the second tool that writes anything.
+
+## Open decisions for the user
+
+- The transport: WebSocket + PCM for v1, WebRTC later (`XPORT`, out of scope).
+- Whether the app keeps the name `VoiceAssistant` in a repo called `stem`.
+- Whether a wake word is wanted (an always-listening browser tab is not the same
+  product as a wake word, and the specs assume the former).

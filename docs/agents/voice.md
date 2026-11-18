@@ -1,0 +1,97 @@
+# Voice notes
+
+Topic notes for the audio path. The requirements are in `specs/pipeline.md`,
+`specs/latency.md`, `specs/turn-taking.md` and `specs/transport.md`; this is the
+practical knowledge that does not belong in a requirement.
+
+## The budget, and what spends it
+
+Under 800 ms end to end at p95 (`LAT-1`) is roughly:
+
+| Stage | What it may take |
+| --- | --- |
+| end-of-speech detection | 300 ms of silence, by definition (VAD has to hear it) |
+| speech to text final | 150–250 ms for a short utterance |
+| model first token | 150–300 ms, and this is the variable one |
+| first clause cut and synthesized | 150 ms |
+
+The first row is the trap: the silence window that ends the utterance *is* the
+first 300 ms of the budget, so it is the first thing to make adjustable. The
+second trap is that a vendor's "streaming" often means "sends the answer in
+chunks after it has computed all of it" — measure time to *first* event, per
+provider, and write it down. A stage that only ever emits one event is not
+streaming however it is documented.
+
+## Voice-activity detection
+
+- Energy (RMS) over 20 ms frames, with a noise floor estimated from the first
+  half-second, is enough for a quiet room and is what phase 2 starts with. It
+  fails in a café; a tiny VAD model is the upgrade, and it goes behind the same
+  interface.
+- Hysteresis matters more than the threshold: speech starts when the level
+  clears a high bar for two frames, and ends when it stays under a lower bar for
+  the whole silence window. One threshold gives you a stutter that starts and
+  ends an utterance on the same breath.
+- Never let the assistant's own output reach the detector (`TURN-8`). The
+  browser's echo cancellation handles the acoustic path; the server-side guard
+  is that outbound frames are only ever written to the socket, never fed back
+  into the utterance's input.
+- Headset vs. speaker is the difference between working and not. Test on a
+  laptop's own speakers, which is the worst case a user will actually have.
+
+## Resampling and framing
+
+- `getUserMedia` gives 48 kHz (usually) and the vendor wants 16 kHz mono. Use an
+  `AudioWorklet`, not `ScriptProcessorNode` (deprecated, and it glitches).
+  Resample by decimation with a low-pass, not by dropping samples — dropping
+  every third sample aliases the noise the low-pass was meant to remove.
+- Frame at 20 ms for VAD and send at 100 ms (`XPORT-2`) — fewer socket frames,
+  one VAD decision per frame internally.
+- Keep the sample rate in one place. A pipeline that mixes 16 kHz and 44.1 kHz
+  produces the "chipmunk" sound and a bug report that says "the voice is wrong".
+
+## Speech to text
+
+- Whisper's API is not streaming. Streaming *behaviour* comes from re-sending a
+  rolling window and taking the stable prefix of the two hypotheses as the
+  partial — cheap in requests, and it means the last syllable is only in the
+  final.
+- The tail of an utterance is the part that gets lost: keep sending a little
+  audio past the end of speech, or "okay" becomes "o".
+- Every vendor returns a different envelope; parse into one internal event shape
+  and let the adapter hold the difference. Test the adapter against an
+  in-process `Plug` with a recorded payload (`HARNESS-6`, `HARNESS-7`).
+
+## Text to speech
+
+- Synthesize per clause, not per reply (`PIPE-4`). The first clause out is the
+  whole of `LAT-1`.
+- Chunk on sentence ends, then split long sentences at commas. Never split a
+  number, a URL or a code word — a paused "one hundred" and "fifty" is worse
+  than a long clause.
+- A cancellation mid-clause means the stream is abandoned, not read to the end
+  (`PIPE-6`): a closed socket, not an ignored one, or the vendor bills the
+  rest.
+- Autoplay: the reply is played programmatically, so the page needs a user
+  gesture before the first reply or Chrome and Safari refuse. Clicking the mic
+  counts — keep that as the only way a call starts.
+
+## Cancellation and barge-in
+
+- Model it as structure (`PIPE-2`): the utterance supervisor shuts its children
+  down, sends `:DOWN` up, and the call process learns about it in one message.
+  A `:cancel` message that each stage checks between chunks is how a stage ends
+  up still talking 400 ms later.
+- The outbound path also has to stop *at the browser*: a queue of already-sent
+  frames keeps playing after the server has stopped. Tag frames with the
+  utterance, and have the client drop them when the state stops being
+  `speaking` — otherwise `LAT-2` is met on the server and missed in the room.
+
+## Things that will bite
+
+- `mix phx.server` and a stuck socket: a call process that dies takes its
+  transcript with it unless it wrote as it went (`CONV-3`).
+- The state machine is the place to look when something "sometimes" works. Log
+  every transition (`TURN-2`) and read the log before believing a hypothesis.
+- Do not tune thresholds against a live vendor. Tune against fixtures
+  (`HARNESS-3`), or the number you find is the network's.

@@ -1,0 +1,58 @@
+# Latency budget
+
+Status: Draft
+
+The audio path is held to numbers, because latency is the difference between a
+voice assistant and a novelty: a reply that takes three seconds to start has
+already broken the conversation, however good its content. The budget below is
+what the pipeline must meet, measured on this machine from the end of the user's
+speech to the first audio frame out, and from the user talking over the
+assistant to the assistant going quiet. Both are measured by the harness
+(`specs/harness.md`, HARNESS) over checked-in fixtures and with fake providers
+carrying configured delays, so the numbers are a property of the pipeline rather
+than of whichever vendor answered fast that afternoon. A requirement here is
+enforced by a test that fails, not a dashboard nobody reads.
+
+## Requirements
+
+- **LAT-1** The time from end of speech detected to the first outbound audio
+  frame is at most 800 ms at p95 over the fixture set.
+- **LAT-2** The time from a barge-in detected to the outbound stream going quiet
+  is at most 150 ms.
+- **LAT-3** The longest silence between two clauses of one reply is at most 500
+  ms.
+- **LAT-4** A stage that exceeds its own configured budget is logged as a
+  violation naming the stage, the utterance and the measured value, and the
+  utterance is still completed.
+- **LAT-5** A tool call that has run longer than 1500 ms is covered by spoken
+  filler before it finishes, so the user is not left in silence.
+- **LAT-6** The harness measures LAT-1 to LAT-3 through the production pipeline,
+  real voice-activity detection and real frame encoding, with the providers
+  faked and no network.
+- **LAT-7** A measurement over its threshold fails the suite; the budget is not
+  reported as advice.
+- **LAT-8** The measured values of the last harness run are written into the
+  commit message of any change that touches the audio path.
+
+## Configuration
+
+Each budget is configuration with the defaults above, so a slower machine can
+raise them deliberately, with the spec updated in the same change:
+
+- `:stt_budget_ms`, `:llm_budget_ms`, `:tts_budget_ms` — per-stage, for LAT-4
+- `:first_audio_p95_ms` — LAT-1
+- `:barge_in_silence_ms` — LAT-2
+- `:clause_gap_ms` — LAT-3
+- `:tool_filler_after_ms` — LAT-5
+
+## Out of scope
+
+- Latency on the user's own network, or across the internet: the numbers are
+  measured in the same place the tests run.
+- The time to first audio of the *first* clause when the model is slow: that is
+  LAT-1, and filler is what buys it.
+
+## Tests
+
+- No test: LAT-1 to LAT-8 — no code yet; the harness that measures them is
+  phase 6 (`specs/plans/build-order.md`).
