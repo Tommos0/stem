@@ -19,12 +19,14 @@ a clip, POST it, get a file back".
 
 ## Status
 
-**Specs only, no code yet.** The behaviour is written down in `specs/`, with
-requirement IDs and a build order (`specs/plans/build-order.md`); the
-implementation starts once the spec set is approved. The legacy batch pipeline
-this replaced — `POST /api/round`, record-upload-wait-download — is preserved on
-the git branch `legacy`; its provider adapters and its `plug:` test seam are
-worth porting.
+**Phase 1 is in.** The spec set is approved and the skeleton is built: a Phoenix
+app at the repo root, the two corpus lints (spec hygiene and test traceability)
+failing the suite on a spec that breaks the rules, and the first audio fixture
+with its loader. There is no audio path yet — phases 2 to 6
+(`specs/plans/build-order.md`) build it. The legacy batch pipeline this replaced
+— `POST /api/round`, record-upload-wait-download — is preserved on the git
+branch `legacy`; its provider adapters and its `plug:` test seam are worth
+porting.
 
 ## Stack
 

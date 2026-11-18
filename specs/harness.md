@@ -49,6 +49,4 @@ network or a key.
 
 ## Tests
 
-- No test: HARNESS-1 to HARNESS-7 — the harness is itself the test
-  infrastructure; phase 1 builds it and phase 6 makes it a gate
-  (`specs/plans/build-order.md`).
+- No test: HARNESS-1 to HARNESS-7 — the harness is itself the test infrastructure. Phase 1 built the fixture loader and the first case (`test/support/fixtures.ex`, `test/fixtures/tone-burst`); the fake providers with configured delays and the latency assertions are phase 6 (`specs/plans/build-order.md`).

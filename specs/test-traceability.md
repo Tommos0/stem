@@ -1,6 +1,6 @@
 # Test traceability
 
-Status: Draft
+Status: Implemented
 
 A spec's `## Tests` section is the record of which test file covers which
 requirement: it is how a chat finds the test for a behaviour it is about to
@@ -59,5 +59,5 @@ citation in the test is the evidence.
 
 ## Tests
 
-- No test: TRACE-1 to TRACE-9 — the lint that enforces them is phase 1
-  (`specs/plans/build-order.md`), and it is tested by its own fixtures.
+- `test/voice_assistant/spec_tests_test.exs` (TRACE-1, TRACE-2, TRACE-3, TRACE-4, TRACE-5, TRACE-6, TRACE-7, TRACE-8) — a fixture per failure mode, a range that accounts for every ID in it, a retired requirement that needs none, and one test that runs the lint against the real `specs/`.
+- No test: TRACE-9 — whether a test covers what it claims is what a reviewer reads the citations for.

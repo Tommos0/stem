@@ -1,0 +1,9 @@
+{
+  "audio": "audio.pcm",
+  "sample_rate": 16000,
+  "expected": {
+    "transcript": "",
+    "speech_detected": true,
+    "notes": "Half a second of silence, 800 ms of a 440 Hz tone, half a second of silence. It exists to exercise the loader and, later, speech onset and end (TURN-3) — a tone is not speech and nothing should be transcribed from it."
+  }
+}

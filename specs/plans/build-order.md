@@ -9,7 +9,7 @@ measurable before the features that depend on it exist. Phase 2 speaks your own
 words back to you with no model in the loop; if that is not fast enough, no
 amount of later work fixes it.
 
-## 1. Skeleton, lints and fixtures
+## 1. Skeleton, lints and fixtures — done
 
 - `mix phx.new` at the repo root, app `voice_assistant`
 - The two spec lints ported from Elia (`spec_hygiene_test.exs`,

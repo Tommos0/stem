@@ -1,6 +1,6 @@
 # Spec hygiene
 
-Status: Draft
+Status: Implemented
 
 The corpus is only a source of truth if it is coherent: an ID that names two
 requirements makes every citation of it ambiguous, a `Status:` line that says
@@ -69,5 +69,6 @@ review rules, and are named as such.
 
 ## Tests
 
-- No test: SPEC-1 to SPEC-18 — the lint that enforces them is phase 1
-  (`specs/plans/build-order.md`), and it is tested by its own fixtures.
+- `test/voice_assistant/spec_hygiene_test.exs` (SPEC-1, SPEC-2, SPEC-3, SPEC-4, SPEC-5, SPEC-6, SPEC-7, SPEC-8, SPEC-9, SPEC-10, SPEC-14, SPEC-15, SPEC-16, SPEC-17) — a fixture per failure mode, and one test that runs the lint against the real `specs/`.
+- No test: SPEC-11 — whether a stored shape needs a migration is a review rule.
+- No test: SPEC-12, SPEC-13, SPEC-18 — one statement per requirement, rationale kept out of one, and which rules are review rules, are review rules themselves.
