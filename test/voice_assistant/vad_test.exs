@@ -41,6 +41,25 @@ defmodule VoiceAssistant.VADTest do
     assert List.last(events) == :speech_end
   end
 
+  test "the window counts the audio's milliseconds, not the frame size (TURN-3)" do
+    {vad, :speech_start} = VAD.push(detector(), TestAudio.tone(100))
+
+    # 100 ms frames are what the transport allows and a browser sends (XPORT-2):
+    # one quiet frame is the whole 100 ms window, not a fifth of it.
+    {_vad, event} = VAD.push(vad, TestAudio.silence(100))
+    assert event == :speech_end
+  end
+
+  test "a short frame spends only its own milliseconds of the window (TURN-3)" do
+    {vad, :speech_start} = VAD.push(detector(), TestAudio.tone(20))
+
+    {vad, event} = VAD.push(vad, TestAudio.silence(10))
+    assert event == :none
+
+    {_vad, event} = VAD.push(vad, TestAudio.silence(90))
+    assert event == :speech_end
+  end
+
   test "speech resumes without a second start event" do
     {vad, :speech_start} = VAD.push(detector(), TestAudio.tone(20))
     {vad, :none} = VAD.push(vad, TestAudio.silence(20))

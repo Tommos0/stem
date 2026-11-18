@@ -36,7 +36,8 @@ defmodule VoiceAssistant.Utterance do
       ref: Keyword.fetch!(opts, :ref),
       call: Keyword.fetch!(opts, :call),
       frame_ms: frame_ms,
-      chunks: Audio.frames(audio, sample_rate, frame_ms)
+      chunks: Audio.frames(audio, sample_rate, frame_ms),
+      next_at: now()
     }
 
     {:ok, state, {:continue, :next}}
@@ -51,10 +52,23 @@ defmodule VoiceAssistant.Utterance do
   def handle_continue(:next, state) do
     [chunk | rest] = state.chunks
     send(state.call, {:utterance_audio, state.ref, chunk})
-    Process.send_after(self(), :next, state.frame_ms)
-    {:noreply, %{state | chunks: rest}}
+    {:noreply, pace(%{state | chunks: rest})}
   end
 
   @impl true
   def handle_info(:next, state), do: {:noreply, state, {:continue, :next}}
+
+  # One frame per `:frame_ms` against a monotonic deadline, not one frame per
+  # `:frame_ms` *since the last one*: relative timers add the scheduler's own
+  # lateness to every frame, so a 20 ms frame arrives every 20.6 ms and the
+  # browser plays a gap between each pair. A deadline that falls behind sends
+  # the late frame at once and catches up.
+  defp pace(state) do
+    current = now()
+    next_at = max(state.next_at + state.frame_ms, current)
+    Process.send_after(self(), :next, next_at - current)
+    %{state | next_at: next_at}
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
 end

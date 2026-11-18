@@ -2,11 +2,16 @@
 //
 // No LiveView: binary audio and JSON control go over one WebSocket, and this
 // file owns the page's state display. Capture runs in an AudioWorklet
-// (/js/pcm-worklet.js) which resamples to 16 kHz; playback builds an AudioBuffer
-// at 16 kHz per frame and lets the AudioContext resample it back up.
+// (/js/pcm-worklet.js); playback builds an AudioBuffer per frame and lets the
+// AudioContext resample it back up.
+//
+// The context is asked for the transport's own rate, so the browser's resampler
+// converts the microphone to 16 kHz (and the playback buffers need no
+// conversion at all) instead of our decimating 48 kHz down by hand.
 
 const SAMPLE_RATE = 16000
-const FRAME_SAMPLES = 1600 // 100 ms
+const FRAME_SAMPLES = 320 // 20 ms: the VAD's frame and LAT-2's detection grain
+const WORKLET_URL = "/js/pcm-worklet.js?v=2" // bump when the worklet's DSP changes
 
 export function mountCall() {
   const root = document.getElementById("call")
@@ -22,6 +27,7 @@ export function mountCall() {
   let ctx = null
   let stream = null
   let worklet = null
+  let mute = null
   let sources = []
   let nextPlayTime = 0
   let running = false
@@ -111,8 +117,16 @@ export function mountCall() {
   }
 
   const start = async () => {
-    ctx = new AudioContext()
-    await ctx.audioWorklet.addModule("/js/pcm-worklet.js")
+    // Ask for the transport's own rate: the browser's resampler converts the
+    // microphone to 16 kHz (XPORT-7) and the playback buffers are already at
+    // the context's rate. A browser that refuses the option falls back to the
+    // device's rate, and the worklet low-passes on the way down.
+    try {
+      ctx = new AudioContext({sampleRate: SAMPLE_RATE})
+    } catch (_error) {
+      ctx = new AudioContext()
+    }
+    await ctx.audioWorklet.addModule(WORKLET_URL)
 
     stream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -124,11 +138,16 @@ export function mountCall() {
     })
 
     const source = ctx.createMediaStreamSource(stream)
+    // One output, muted: a worklet with no outputs is not guaranteed to be
+    // pulled by every browser, and an unpulled one posts no frames at all.
     worklet = new AudioWorkletNode(ctx, "pcm-capture", {
       numberOfInputs: 1,
-      numberOfOutputs: 0,
+      numberOfOutputs: 1,
       processorOptions: {sampleRate: SAMPLE_RATE, frameSamples: FRAME_SAMPLES},
     })
+    mute = ctx.createGain()
+    mute.gain.value = 0
+    worklet.connect(mute).connect(ctx.destination)
 
     const protocol = location.protocol === "https:" ? "wss:" : "ws:"
     ws = new WebSocket(`${protocol}//${location.host}/call`)
@@ -164,10 +183,12 @@ export function mountCall() {
     }
     stopPlayback()
     if (worklet) worklet.port.onmessage = null
+    if (mute) mute.disconnect()
     if (stream) for (const track of stream.getTracks()) track.stop()
     if (ctx) await ctx.close()
     stream = null
     worklet = null
+    mute = null
     ctx = null
     levelEl.style.width = "0%"
     setState("idle")

@@ -6,6 +6,12 @@ defmodule VoiceAssistant.VAD do
   it has stayed under `:end_threshold` for `:silence_ms`. Two thresholds rather
   than one, because a single one starts and ends an utterance on the same
   breath.
+
+  The silence window is counted in the milliseconds of audio that arrive, taken
+  from each frame's own length, not from a configured frame size: the transport
+  allows frames up to 100 ms (`specs/transport.md`, XPORT-2), so a window
+  counted per frame rather than per millisecond would stretch to four seconds
+  for a browser that sends 100 ms frames.
   """
 
   alias VoiceAssistant.Audio
@@ -29,13 +35,14 @@ defmodule VoiceAssistant.VAD do
   @spec push(t(), binary()) :: {t(), event()}
   def push(%__MODULE__{} = vad, frame) do
     level = Audio.rms(frame)
+    ms = duration_ms(vad, frame)
 
     cond do
       not vad.speaking? and level >= vad.speech_threshold ->
         {%{vad | speaking?: true, quiet_ms: 0}, :speech_start}
 
       vad.speaking? and level < vad.end_threshold ->
-        quiet = vad.quiet_ms + vad.frame_ms
+        quiet = vad.quiet_ms + ms
 
         if quiet >= vad.silence_ms do
           {%{vad | speaking?: false, quiet_ms: 0}, :speech_end}
@@ -45,6 +52,15 @@ defmodule VoiceAssistant.VAD do
 
       true ->
         {%{vad | quiet_ms: 0}, :none}
+    end
+  end
+
+  # What a frame really is, in milliseconds of audio; `frame_ms` is only the
+  # answer for a frame that carries none.
+  defp duration_ms(%__MODULE__{sample_rate: rate, frame_ms: fallback}, frame) do
+    case byte_size(frame) do
+      0 -> fallback
+      bytes -> round(bytes / 2 * 1000 / rate)
     end
   end
 end

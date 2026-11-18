@@ -42,11 +42,21 @@ streaming however it is documented.
 ## Resampling and framing
 
 - `getUserMedia` gives 48 kHz (usually) and the vendor wants 16 kHz mono. Use an
-  `AudioWorklet`, not `ScriptProcessorNode` (deprecated, and it glitches).
-  Resample by decimation with a low-pass, not by dropping samples — dropping
-  every third sample aliases the noise the low-pass was meant to remove.
-- Frame at 20 ms for VAD and send at 100 ms (`XPORT-2`) — fewer socket frames,
-  one VAD decision per frame internally.
+  `AudioWorklet`, not `ScriptProcessorNode` (deprecated, and it glitches). Ask
+  the `AudioContext` for 16 kHz and let the browser's resampler do the work;
+  when a browser refuses the option, low-pass at the input rate and read it at
+  fractional positions — dropping every third sample folds everything above
+  8 kHz into the speech band, which is heard as a loud metal buzz over the
+  voice, not as a subtle loss.
+- Give the capture worklet one output and connect it through a zero gain to the
+  destination: a node with no outputs is not guaranteed to be pulled in every
+  browser, and an unpulled one sends no frames at all.
+- Frame at 20 ms for both VAD and the socket (`XPORT-2` allows up to 100 ms).
+  100 ms frames put 100 ms of detection grain in front of `LAT-2`'s 150 ms, and
+  the finer pacing keeps the playback queue smooth.
+- Count the silence window in the milliseconds of audio received, not per
+  frame: the server accepts any frame up to 100 ms, so a window counted per
+  frame is four seconds long for a browser that sends 100 ms frames.
 - Keep the sample rate in one place. A pipeline that mixes 16 kHz and 44.1 kHz
   produces the "chipmunk" sound and a bug report that says "the voice is wrong".
 

@@ -42,6 +42,21 @@ defmodule VoiceAssistant.CallTest do
     assert ms >= 0
   end
 
+  test "a browser's 100 ms frames end the utterance after the configured window (TURN-3)", %{
+    id: id
+  } do
+    TestAudio.feed(id, TestAudio.tone(100), 100)
+    TestAudio.feed(id, TestAudio.silence(900), 100)
+
+    assert_receive {:voice, {:state, :thinking}}, 500
+
+    audio = collect_audio()
+    assert byte_size(audio) > 3_000
+    # 800 ms of speech and its window, not the four seconds a window counted per
+    # frame rather than per millisecond gives.
+    assert byte_size(audio) < 32_000
+  end
+
   test "speech while speaking is a barge-in and stops the audio (TURN-4)", %{id: id} do
     TestAudio.feed(id, TestAudio.tone(60))
     TestAudio.feed(id, TestAudio.silence(120))
@@ -78,5 +93,14 @@ defmodule VoiceAssistant.CallTest do
 
     assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 500
     assert Call.state(id) == nil
+  end
+
+  # Every audio frame the call hands the socket until it stops sending them.
+  defp collect_audio(acc \\ <<>>) do
+    receive do
+      {:voice, {:audio, frame}} -> collect_audio(acc <> frame)
+    after
+      300 -> acc
+    end
   end
 end
