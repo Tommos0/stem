@@ -1,0 +1,23 @@
+<Layouts.flash_group flash={@flash} />
+
+<main class="va-shell">
+  <header class="va-header">
+    <h1>Voice Assistant</h1>
+    <p id="status" class="va-status">
+      Click the mic and start talking — it stops on its own when you pause.
+    </p>
+  </header>
+
+  <button id="talk" class="va-mic" type="button" aria-label="Talk">
+    <span class="va-mic-icon" aria-hidden="true">🎤</span>
+  </button>
+
+  <section id="conversation" class="va-conversation" aria-live="polite"></section>
+
+  <footer class="va-footer">
+    <p>
+      Speech in, speech out — Groq Whisper → OpenRouter → OpenAI TTS.
+      Providers are swappable in <code>config/config.exs</code>.
+    </p>
+  </footer>
+</main>

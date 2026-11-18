@@ -1,0 +1,181 @@
+:root {
+  --bg: #0f1115;
+  --surface: #171a21;
+  --surface-2: #1f2430;
+  --text: #e8eaf0;
+  --muted: #9aa3b2;
+  --accent: #4f8cff;
+  --accent-soft: rgba(79, 140, 255, 0.15);
+  --danger: #ff6b6b;
+  --you: #2c3444;
+  --assistant: #23375c;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: radial-gradient(1200px 600px at 50% -10%, #1a2338 0%, var(--bg) 60%);
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.va-shell {
+  min-height: 100%;
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 3rem 1.25rem 4rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2rem;
+}
+
+.va-header {
+  text-align: center;
+}
+
+.va-header h1 {
+  margin: 0;
+  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  letter-spacing: -0.02em;
+}
+
+.va-status {
+  margin: 0.75rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+  min-height: 1.4em;
+}
+
+.va-status.is-error {
+  color: var(--danger);
+}
+
+.va-status.is-active {
+  color: var(--accent);
+}
+
+.va-mic {
+  width: 8.5rem;
+  height: 8.5rem;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: radial-gradient(circle at 35% 30%, #2a3348, var(--surface));
+  color: var(--text);
+  font-size: 3rem;
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 200ms ease, background 200ms ease;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.va-mic:hover {
+  transform: translateY(-2px);
+}
+
+.va-mic:active {
+  transform: scale(0.97);
+}
+
+.va-mic.is-recording {
+  background: radial-gradient(circle at 35% 30%, #ff7a7a, #b23b3b);
+  box-shadow: 0 0 0 12px var(--accent-soft), 0 12px 40px rgba(0, 0, 0, 0.45);
+  animation: va-pulse 1.4s ease-in-out infinite;
+}
+
+.va-mic:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@keyframes va-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 8px rgba(255, 107, 107, 0.12), 0 12px 40px rgba(0, 0, 0, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 20px rgba(255, 107, 107, 0.04), 0 12px 40px rgba(0, 0, 0, 0.45);
+  }
+}
+
+.va-conversation {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.va-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-width: 85%;
+}
+
+.va-turn.is-you {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.va-turn.is-assistant {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+
+.va-role {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.va-bubble {
+  padding: 0.65rem 0.9rem;
+  border-radius: 1rem;
+  line-height: 1.45;
+  font-size: 0.97rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.is-you .va-bubble {
+  background: var(--you);
+  border-bottom-right-radius: 0.25rem;
+}
+
+.is-assistant .va-bubble {
+  background: var(--assistant);
+  border-bottom-left-radius: 0.25rem;
+}
+
+.va-footer {
+  margin-top: auto;
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+.va-footer code {
+  color: var(--text);
+}
+
+@media (max-width: 480px) {
+  .va-shell {
+    padding-top: 2rem;
+  }
+
+  .va-mic {
+    width: 7rem;
+    height: 7rem;
+  }
+}
