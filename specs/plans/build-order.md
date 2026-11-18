@@ -21,7 +21,7 @@ amount of later work fixes it.
 Done when: the lints run against `specs/` and pass, and the corpus is honest
 about what is untested.
 
-## 2. Transport, VAD and the state machine
+## 2. Transport, VAD and the state machine — done
 
 - The WebSocket (`XPORT`), binary frames both ways
 - Server-side VAD and the four states (`TURN-1` to `TURN-4`)
@@ -31,6 +31,13 @@ about what is untested.
 
 Done when: you can speak into the browser and hear yourself, the state
 transitions are visible on the page, and the loopback latency is written down.
+
+Measured: 15 ms from the end of speech to the first echoed audio frame, with a
+WebSocket client speaking loud-then-silent PCM16 at the running server on
+`/call`; 59 frames (37,760 bytes, about 1.2 s) came back, which is the buffered
+utterance including its silence window. No vendor is in that number, so it is
+the floor the real stages get measured against, not a `LAT-1` result. The
+browser's own microphone path has not been exercised by a machine yet.
 
 ## 3. Real speech to text, streaming
 

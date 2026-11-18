@@ -11,6 +11,16 @@ defmodule VoiceAssistantWeb.Endpoint do
     same_site: "Lax"
   ]
 
+  # The audio socket (XPORT-1): binary frames are audio, text frames are
+  # control. 100 ms of 16 kHz mono is 3200 bytes; the frame cap is generous
+  # enough for a browser that sends a little more.
+  #
+  # `path: "/"` serves it at exactly `/call`: Phoenix appends the transport's
+  # own path otherwise, so a client would have to dial `/call/websocket`.
+  # `assets/js/voice.js` dials `/call`, and the two move together.
+  socket "/call", VoiceAssistantWeb.CallSocket,
+    websocket: [path: "/", timeout: 120_000, max_frame_size: 200_000]
+
   socket "/live", Phoenix.LiveView.Socket,
     websocket: [connect_info: [session: @session_options]],
     longpoll: [connect_info: [session: @session_options]]

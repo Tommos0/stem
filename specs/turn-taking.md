@@ -57,5 +57,7 @@ heard.
 
 ## Tests
 
-- No test: TURN-1 to TURN-9 — no code yet; the state machine is phase 2 and
-  barge-in end to end is phase 5 (`specs/plans/build-order.md`).
+- `test/voice_assistant/call_test.exs` (TURN-1, TURN-2, TURN-3, TURN-4, TURN-5, TURN-8) — the four states and the events that announce them, speech moving the call between them, barge-in out of both `speaking` and `thinking`, and the echo loop settling back to `listening` instead of transcribing its own output.
+- `test/voice_assistant/vad_test.exs` (TURN-3) — onset, the silence window that ends an utterance, and the pause inside it that must not.
+- No test: TURN-6, TURN-7 — what an interrupted reply leaves behind is a question about the transcript, which arrives in phase 7 (`specs/conversation.md`, CONV-3); there is nothing yet to leave a mark in.
+- No test: TURN-9 — the idle timeout is implemented (`lib/voice_assistant/call.ex`) but a test waits out a real timeout or reaches into a timer, so it gets its short configured value with the rest of the harness (phase 6, `specs/harness.md`).

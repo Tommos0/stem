@@ -56,6 +56,15 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# The audio path (XPORT-2, TURN-3, TURN-9). 16 kHz mono, 20 ms frames: one
+# frame per voice-activity decision, five per socket frame.
+config :voice_assistant, :voice,
+  sample_rate: 16_000,
+  frame_ms: 20,
+  max_frame_ms: 100,
+  idle_timeout_ms: 120_000,
+  vad: [speech_threshold: 0.045, end_threshold: 0.02, silence_ms: 800]
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"

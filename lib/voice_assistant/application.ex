@@ -11,6 +11,10 @@ defmodule VoiceAssistant.Application do
       VoiceAssistantWeb.Telemetry,
       {DNSCluster, query: Application.get_env(:voice_assistant, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: VoiceAssistant.PubSub},
+      # The call registry and supervisor: one temporary process per call
+      # (SESS-1, SESS-2).
+      {Registry, keys: :unique, name: VoiceAssistant.CallRegistry},
+      {DynamicSupervisor, name: VoiceAssistant.CallSupervisor, strategy: :one_for_one},
       # Start a worker by calling: VoiceAssistant.Worker.start_link(arg)
       # {VoiceAssistant.Worker, arg},
       # Start to serve requests, typically the last entry

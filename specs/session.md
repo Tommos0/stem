@@ -40,5 +40,6 @@ so in its transcript.
 
 ## Tests
 
-- No test: SESS-1 to SESS-6 — no code yet; call supervision is phase 2
-  (`specs/plans/build-order.md`).
+- `test/voice_assistant/call_test.exs` (SESS-1, SESS-2) — a call is started under the call supervisor and registered by its id, its child spec is temporary, and closing it takes it out of the registry.
+- No test: SESS-3, SESS-5, SESS-6 — what a call leaves behind when it ends is the transcript and the utterance accounting, both phase 7 (`specs/conversation.md`, CONV).
+- No test: SESS-4 — the per-user cap arrives with users and keys (phase 7, `specs/auth.md`).
