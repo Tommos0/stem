@@ -75,4 +75,4 @@ environment through `config/runtime.exs`; it is never written into the tree.
 - `test/voice_assistant/speech/stt_test.exs` (PROV-2, PROV-3, PROV-9) — a stage is opened, fed audio and sends hypotheses before the speech ends, and a final on close of speech; closing it abandons the stream with no further events; a provider's failure or malformed hypothesis arrives as an event and never as a crash.
 - `test/voice_assistant/speech/stt/groq_test.exs` (PROV-7, PROV-8, PROV-9) — the request built against an in-process `Plug`: the WAV the audio is wrapped in, the model and the bearer key, and the transcript parsed out of the response; a missing key, an HTTP error and an unexpected payload each come back as an error.
 - `test/voice_assistant/call_test.exs` (PROV-3) — the call opens the configured stage and passes the hypotheses and the final it emits to the socket.
-- No test: PROV-4, PROV-5 — the model's deltas and synthesis's audio are phases 4 and 5 (`specs/plans/build-order.md`).
+- No test: PROV-4, PROV-5 — the model's deltas and synthesis's audio are both phase 4 (`specs/plans/build-order.md`).
