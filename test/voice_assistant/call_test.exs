@@ -95,6 +95,81 @@ defmodule VoiceAssistant.CallTest do
     assert Call.state(id) == nil
   end
 
+  test "a hypothesis from the stage reaches the socket while you are still speaking (PROV-3)" do
+    {id, _pid} = start_stt_call()
+
+    TestAudio.feed(id, TestAudio.tone(300))
+
+    assert_receive {:voice, {:partial, %{transcript: text}}}, 500
+    assert text =~ "heard"
+    assert Call.state(id) == :listening
+  end
+
+  test "the stage's final is sent when the speech ends (PROV-3)" do
+    {id, _pid} = start_stt_call()
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:final, %{transcript: text}}}, 1000
+    assert text =~ "heard"
+  end
+
+  test "a barge-in leaves the interrupted utterance with no final (PIPE-6)" do
+    parent = self()
+
+    # A provider that never answers, so the only thing a final could come from
+    # is the stage the barge-in closed.
+    reply = fn _, _ ->
+      send(parent, {:transcribing, self()})
+      receive do: (:never -> {:ok, "too late"})
+    end
+
+    {id, _pid} = start_stt_call(reply: reply)
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+    assert_receive {:voice, {:state, :speaking}}, 1000
+
+    TestAudio.feed(id, TestAudio.tone(20))
+
+    assert_receive {:voice, {:interrupted, %{reason: :barge_in}}}, 500
+    refute_receive {:voice, {:final, _}}, 300
+  end
+
+  test "a call whose stage has no key says so and carries on (PROV-7, PIPE-7)" do
+    id = "call-nokey-#{System.unique_integer([:positive])}"
+
+    {:ok, _pid} =
+      Call.start(id, self(), stt: [provider: VoiceAssistant.Speech.STT.Groq, api_key: nil])
+
+    on_exit(fn -> Call.close(id) end)
+
+    TestAudio.feed(id, TestAudio.tone(60))
+
+    assert_receive {:voice, {:error, {:stt, message}}}, 500
+    assert message =~ ":stt"
+    assert message =~ "no key"
+
+    # The call is still a call: it hears the rest of the utterance and answers.
+    TestAudio.feed(id, TestAudio.silence(120))
+    assert_receive {:voice, {:state, :speaking}}, 1000
+    assert_receive {:voice, {:audio, audio}}, 500
+    assert byte_size(audio) > 0
+  end
+
+  # A call whose speech-to-text stage is the tests' fake rather than the
+  # environment's (PROV-3): what it answers is in the settings.
+  defp start_stt_call(settings \\ []) do
+    id = "call-stt-#{System.unique_integer([:positive])}"
+
+    stt = Keyword.merge(VoiceAssistant.FakeSTT.defaults(), settings)
+
+    {:ok, pid} = Call.start(id, self(), stt: stt)
+    on_exit(fn -> Call.close(id) end)
+    {id, pid}
+  end
+
   # Every audio frame the call hands the socket until it stops sending them.
   defp collect_audio(acc \\ <<>>) do
     receive do

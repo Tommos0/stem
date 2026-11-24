@@ -50,6 +50,15 @@ defmodule VoiceAssistantWeb.CallSocketTest do
     assert %{"type" => "error"} = Jason.decode!(reply)
   end
 
+  test "a hypothesis goes back as a control frame (XPORT-4)" do
+    {:ok, state} = CallSocket.init(%{})
+
+    assert {:push, {:text, reply}, ^state} =
+             CallSocket.handle_info({:voice, {:partial, %{transcript: "half a sen"}}}, state)
+
+    assert %{"type" => "partial", "transcript" => "half a sen"} = Jason.decode!(reply)
+  end
+
   test "a message that is not JSON is refused (XPORT-8)" do
     {:ok, state} = CallSocket.init(%{})
 

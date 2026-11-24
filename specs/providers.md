@@ -38,23 +38,41 @@ thing all of them actually have in common.
 One key per stage, so a stage can be pointed at a different account or vendor
 without touching another:
 
-- `:stt` — `provider:`, `model:`, `api_key:`, `url:`
+- `:stt` — `provider:`, `model:`, `api_key:`, `url:`, and the two that pace a
+  hypothesis: `partial_interval_ms:` (500), how often the audio so far is asked
+  about again while the user is still speaking, and `min_audio_ms:` (200), the
+  least audio worth asking about at all
 - `:llm` — `provider:`, `model:`, `api_key:`, `url:`
 - `:tts` — `provider:`, `model:`, `voice:`, `api_key:`, `url:`
 
 Built in: `VoiceAssistant.Speech.STT.Groq`, `…STT.OpenAI`,
-`…Chat.LLM.OpenRouter`, `…Speech.TTS.OpenAI`.
+`…Chat.LLM.OpenRouter`, `…Speech.TTS.OpenAI`. A key reaches a stage from the
+environment through `config/runtime.exs`; it is never written into the tree.
 
 ## Out of scope
 
 - Streaming vendors that speak WebSocket rather than HTTP chunks: an adapter for
   one is a later provider, and nothing in the behaviours assumes HTTP.
-- Local models (`whisper.cpp`, llama.cpp, Piper), which are candidate providers
+- Local models (`whisper.cpp`, `llama.cpp`, Piper), which are candidate providers
   of the same three behaviours.
 - Automatic performance-based selection between two providers for one stage.
 
+## Implementation
+
+- `lib/voice_assistant/providers.ex` — the provider and the settings of each
+  stage (PROV-1, PROV-6, PROV-7)
+- `lib/voice_assistant/speech/stt.ex` — the streaming behaviour (PROV-1,
+  PROV-2, PROV-3)
+- `lib/voice_assistant/speech/stt/stream.ex` — the handle the pipeline feeds and
+  closes, with the rolling hypothesis every HTTP vendor's speech to text shares
+  (PROV-2, PROV-3, PROV-6, PROV-9)
+- `lib/voice_assistant/speech/stt/groq.ex` — Groq's transcription API (PROV-7,
+  PROV-8, PROV-9)
+
 ## Tests
 
-- No test: PROV-1 to PROV-9 — no code yet; the behaviours arrive in phases 3
-  and 4 (`specs/plans/build-order.md`), with each provider's request building
-  tested against an in-process `Plug`.
+- `test/voice_assistant/providers_test.exs` (PROV-1, PROV-6, PROV-7) — each stage's provider comes from configuration and the call's own modules name no vendor; a key comes from the stage's options or its configuration, and a missing one is reported by name rather than raised.
+- `test/voice_assistant/speech/stt_test.exs` (PROV-2, PROV-3, PROV-9) — a stage is opened, fed audio and sends hypotheses before the speech ends, and a final on close of speech; closing it abandons the stream with no further events; a provider's failure or malformed hypothesis arrives as an event and never as a crash.
+- `test/voice_assistant/speech/stt/groq_test.exs` (PROV-7, PROV-8, PROV-9) — the request built against an in-process `Plug`: the WAV the audio is wrapped in, the model and the bearer key, and the transcript parsed out of the response; a missing key, an HTTP error and an unexpected payload each come back as an error.
+- `test/voice_assistant/call_test.exs` (PROV-3) — the call opens the configured stage and passes the hypotheses and the final it emits to the socket.
+- No test: PROV-4, PROV-5 — the model's deltas and synthesis's audio are phases 4 and 5 (`specs/plans/build-order.md`).

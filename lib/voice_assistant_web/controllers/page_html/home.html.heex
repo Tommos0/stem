@@ -3,10 +3,11 @@
   <div class="mx-auto max-w-2xl">
     <h1 class="text-2xl font-semibold tracking-tight">Stem</h1>
     <p class="mt-2 text-sm leading-6 text-base-content/70">
-      Speak, and you hear yourself back. There is no model in the loop yet — this is
-      phase 2 of the build order: the socket, the voice-activity detection and the
-      call's state machine, with an echo provider standing in for speech to text and
-      text to speech.
+      Speak, and your words are transcribed while you speak. There is no model in the
+      loop yet — this is phase 3 of the build order: the socket, the voice-activity
+      detection, the call's state machine, and speech to text. The reply is still your
+      own voice echoed back, until the model and synthesis arrive. Speech to text
+      needs a key: <code>GROQ_API_KEY</code> in the server's environment.
     </p>
 
     <div id="call" class="mt-8 rounded-box bg-base-200 p-6">

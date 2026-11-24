@@ -1,0 +1,130 @@
+defmodule VoiceAssistant.Speech.STTTest do
+  use ExUnit.Case, async: true
+
+  alias VoiceAssistant.FakeSTT
+  alias VoiceAssistant.Speech.STT
+  alias VoiceAssistant.TestAudio
+
+  setup do
+    %{tag: make_ref()}
+  end
+
+  test "a stage is opened and sends a hypothesis while the audio is still arriving (PROV-2, PROV-3)",
+       %{tag: tag} do
+    stream = open(tag, settings())
+
+    STT.push(stream, TestAudio.tone(200))
+
+    assert_receive {^tag, {:partial, text}}, 500
+    assert text == "heard #{byte_size(TestAudio.tone(200))} bytes"
+  end
+
+  test "the hypothesis rolls forward, and an unchanged one is not sent again (PROV-3)", %{
+    tag: tag
+  } do
+    stream = open(tag, settings(reply: fn _, _ -> {:ok, "same"} end))
+
+    STT.push(stream, TestAudio.tone(100))
+
+    assert_receive {^tag, {:partial, "same"}}, 500
+    refute_receive {^tag, {:partial, "same"}}, 150
+  end
+
+  test "closing asks for the final hypothesis and stops the stage (PROV-2, PROV-3)", %{tag: tag} do
+    stream = open(tag, settings())
+    ref = Process.monitor(stream)
+
+    STT.push(stream, TestAudio.tone(100))
+    STT.close(stream)
+
+    assert_receive {^tag, {:final, text}}, 500
+    assert text == "heard #{byte_size(TestAudio.tone(100))} bytes"
+    assert_receive {:DOWN, ^ref, :process, ^stream, :normal}, 500
+  end
+
+  test "closing a stage that heard nothing asks its provider for nothing (PROV-2)", %{tag: tag} do
+    parent = self()
+
+    reply = fn _, _ ->
+      send(parent, :asked)
+      {:ok, "should not be asked"}
+    end
+
+    stream = open(tag, settings(reply: reply))
+    STT.close(stream)
+
+    assert_receive {^tag, {:final, ""}}, 500
+    refute_receive :asked, 100
+  end
+
+  test "a provider that fails is an event, and the stage carries on (PROV-9)", %{tag: tag} do
+    # Fails on the first hypothesis, answers on the second: the stage's next
+    # tick is the proof that the failure did not end it.
+    # 100 ms of audio is 3_200 bytes: the first hypothesis fails, the one after
+    # the next push does not.
+    reply = fn audio, _ ->
+      if byte_size(audio) < 5_000, do: {:error, :boom}, else: {:ok, "later"}
+    end
+
+    stream = open(tag, settings(reply: reply))
+
+    STT.push(stream, TestAudio.tone(100))
+
+    assert_receive {^tag, {:error, {:stt, :boom}}}, 500
+
+    STT.push(stream, TestAudio.tone(200))
+
+    assert_receive {^tag, {:partial, "later"}}, 500
+  end
+
+  test "a provider that raises is an event too (PROV-9)", %{tag: tag} do
+    reply = fn _, _ -> raise "the provider blew up" end
+
+    stream = open(tag, settings(reply: reply))
+    STT.push(stream, TestAudio.tone(100))
+
+    assert_receive {^tag, {:error, {:stt, message}}}, 500
+    assert message =~ "the provider blew up"
+  end
+
+  test "a provider that never answers times out, and the stage carries on (PROV-9)", %{tag: tag} do
+    reply = fn _, _ -> receive do: (:never -> {:ok, "too late"}) end
+
+    stream = open(tag, settings(timeout_ms: 50, reply: reply))
+    STT.push(stream, TestAudio.tone(100))
+
+    assert_receive {^tag, {:error, {:stt, :timeout}}}, 500
+  end
+
+  test "a stopped stage abandons the request in flight (PROV-2, PIPE-6)", %{tag: tag} do
+    parent = self()
+
+    reply = fn _, _ ->
+      send(parent, {:transcribing, self()})
+      receive do: (:never -> {:ok, "no"})
+    end
+
+    stream = open(tag, settings(reply: reply))
+    ref = Process.monitor(stream)
+
+    STT.push(stream, TestAudio.tone(100))
+    assert_receive {:transcribing, task}, 500
+
+    task_ref = Process.monitor(task)
+    STT.stop(stream)
+
+    assert_receive {:DOWN, ^task_ref, :process, ^task, :killed}, 500
+    assert_receive {:DOWN, ^ref, :process, ^stream, :normal}, 500
+    refute_receive {^tag, {:final, _}}, 100
+  end
+
+  defp settings(extra \\ []), do: Keyword.merge(FakeSTT.defaults(), extra)
+
+  # A stage the tests opened themselves, closed with the test: shortened to the
+  # call the pipeline makes, so it is the real `open/3` path under test.
+  defp open(tag, settings) do
+    {:ok, stream} = STT.open(FakeSTT, self(), tag, settings)
+    on_exit(fn -> STT.stop(stream) end)
+    stream
+  end
+end

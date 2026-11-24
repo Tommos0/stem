@@ -4,21 +4,27 @@ defmodule VoiceAssistant.Call do
   the utterance it has in flight (PIPE-1).
 
   The state machine is the whole of this module. `:idle` waits for speech,
-  `:listening` collects an utterance, `:thinking` has one in flight, and
-  `:speaking` is playing its audio back. Speech detected in either of the last
+  `:listening` collects an utterance and feeds its audio to speech to text as
+  it arrives (PROV-3), `:thinking` has one in flight, and `:speaking` is playing
+  its audio back. Speech detected in either of the last
   two is a barge-in (TURN-4, TURN-5): the utterance's process is terminated and
   the call is listening again before the next frame is looked at.
   """
 
   use GenServer, restart: :temporary
 
-  alias VoiceAssistant.{Utterance, VAD}
+  alias VoiceAssistant.{Providers, Utterance, VAD}
+  alias VoiceAssistant.Speech.STT
 
   @registry VoiceAssistant.CallRegistry
   @supervisor VoiceAssistant.CallSupervisor
 
-  def start(id, socket) do
-    DynamicSupervisor.start_child(@supervisor, {__MODULE__, [id: id, socket: socket]})
+  @doc """
+  Starts a call. `opts` are the call's own (`:id`, `:socket`) and, for a test
+  that wants a stage of its own, that stage's settings under `:stt`.
+  """
+  def start(id, socket, opts \\ []) do
+    DynamicSupervisor.start_child(@supervisor, {__MODULE__, [id: id, socket: socket] ++ opts})
   end
 
   def start_link(opts) do
@@ -42,6 +48,7 @@ defmodule VoiceAssistant.Call do
   @impl true
   def init(opts) do
     settings = Application.get_env(:voice_assistant, :voice, [])
+    stt = Providers.settings(:stt) |> Keyword.merge(Keyword.get(opts, :stt, []))
 
     state = %{
       id: Keyword.fetch!(opts, :id),
@@ -56,7 +63,11 @@ defmodule VoiceAssistant.Call do
       utterance_pid: nil,
       sup: nil,
       stamps: %{},
-      idle_timer: nil
+      idle_timer: nil,
+      stt_provider: Keyword.fetch!(stt, :provider),
+      stt_settings: stt,
+      stt: nil,
+      stt_tag: nil
     }
 
     {:ok, sup} = DynamicSupervisor.start_link(strategy: :one_for_one)
@@ -73,7 +84,7 @@ defmodule VoiceAssistant.Call do
 
   @impl true
   def handle_cast({:audio, frame}, state), do: {:noreply, frame(state, frame)}
-  def handle_cast(:close, state), do: {:stop, :normal, state}
+  def handle_cast(:close, state), do: {:stop, :normal, stop_stage(state)}
 
   @impl true
   def handle_info({:utterance_audio, ref, frame}, %{utterance: ref} = state) do
@@ -105,10 +116,29 @@ defmodule VoiceAssistant.Call do
   def handle_info(:idle_timeout, state) do
     if state.state == :idle do
       notify(state, {:call_end, :idle_timeout})
-      {:stop, :normal, state}
+      {:stop, :normal, stop_stage(state)}
     else
       {:noreply, arm_idle(state)}
     end
+  end
+
+  # The speech-to-text stage's hypotheses (PROV-3): a partial while the user is
+  # still speaking, the final when the utterance ends, and an error for a stage
+  # that failed (PROV-9, PIPE-7). The tag is the utterance's, so a hypothesis
+  # from a stage the call has moved on from is not the call's business.
+  def handle_info({tag, {:partial, text}}, %{stt_tag: tag} = state) do
+    notify(state, {:partial, %{transcript: text}})
+    {:noreply, state}
+  end
+
+  def handle_info({tag, {:final, text}}, %{stt_tag: tag} = state) do
+    notify(state, {:final, %{transcript: text}})
+    {:noreply, %{state | stt: nil, stt_tag: nil}}
+  end
+
+  def handle_info({tag, {:error, reason}}, %{stt_tag: tag} = state) do
+    notify(state, {:error, reason})
+    {:noreply, %{state | stt: nil, stt_tag: nil}}
   end
 
   def handle_info(_other, state), do: {:noreply, state}
@@ -126,7 +156,10 @@ defmodule VoiceAssistant.Call do
     end
   end
 
-  defp collect(%{state: :listening} = state, frame), do: %{state | buffer: [frame | state.buffer]}
+  defp collect(%{state: :listening} = state, frame) do
+    state |> Map.put(:buffer, [frame | state.buffer]) |> push(frame)
+  end
+
   defp collect(state, _frame), do: state
 
   defp speech_start(state, frame) do
@@ -134,8 +167,10 @@ defmodule VoiceAssistant.Call do
       if state.state in [:speaking, :thinking], do: interrupt(state, :barge_in), else: state
 
     state
+    |> open_stage()
     |> Map.put(:state, :listening)
     |> Map.put(:buffer, [frame])
+    |> push(frame)
     |> notify_state()
   end
 
@@ -156,9 +191,8 @@ defmodule VoiceAssistant.Call do
         frame_ms: state.frame_ms
       )
 
-    notify(state, {:final, %{transcript: ""}})
-
     state
+    |> close_stage()
     |> Map.put(:utterance, ref)
     |> Map.put(:utterance_pid, pid)
     |> notify_state()
@@ -171,7 +205,52 @@ defmodule VoiceAssistant.Call do
 
     if state.state == :speaking, do: notify(state, {:interrupted, %{reason: reason}})
 
-    %{state | utterance: nil, utterance_pid: nil, buffer: []}
+    state
+    |> stop_stage()
+    |> Map.merge(%{utterance: nil, utterance_pid: nil, buffer: []})
+  end
+
+  ## the speech-to-text stage
+
+  # One stage per utterance: opened when the speech starts, fed its audio as it
+  # arrives, and closed when the utterance ends (PROV-3, PIPE-6). A stage that
+  # cannot be opened at all — no key, say — is reported and the call carries on
+  # without one (PROV-7, PIPE-7).
+  defp open_stage(state) do
+    tag = make_ref()
+
+    case STT.open(state.stt_provider, self(), tag, state.stt_settings) do
+      {:ok, stt} ->
+        %{state | stt: stt, stt_tag: tag}
+
+      {:error, message} ->
+        notify(state, {:error, {:stt, message}})
+        %{state | stt: nil, stt_tag: nil}
+    end
+  end
+
+  defp push(%{stt: nil} = state, _frame), do: state
+
+  defp push(%{stt: stt} = state, frame) do
+    STT.push(stt, frame)
+    state
+  end
+
+  # Closing asks the stage for the final hypothesis of the utterance (PROV-3).
+  defp close_stage(%{stt: nil} = state), do: state
+
+  defp close_stage(%{stt: stt} = state) do
+    STT.close(stt)
+    state
+  end
+
+  # A cancelled utterance abandons its stage rather than asking it for anything
+  # more (PIPE-6).
+  defp stop_stage(%{stt: nil} = state), do: state
+
+  defp stop_stage(%{stt: stt} = state) do
+    STT.stop(stt)
+    %{state | stt: nil, stt_tag: nil}
   end
 
   ## bookkeeping

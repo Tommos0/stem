@@ -49,4 +49,5 @@ network or a key.
 
 ## Tests
 
-- No test: HARNESS-1 to HARNESS-7 — the harness is itself the test infrastructure. Phase 1 built the fixture loader and the first case (`test/support/fixtures.ex`, `test/fixtures/tone-burst`); the fake providers with configured delays and the latency assertions are phase 6 (`specs/plans/build-order.md`).
+- `test/voice_assistant/speech/stt/groq_test.exs` (HARNESS-6) — a real provider's request building and response parsing are exercised against an in-process `Plug`, with no network and no key.
+- No test: HARNESS-1 to HARNESS-5, HARNESS-7 — the harness is itself the test infrastructure. Phase 1 built the fixture loader and the first case (`test/support/fixtures.ex`, `test/fixtures/tone-burst`); the fake providers with configured delays and the latency assertions are phase 6 (`specs/plans/build-order.md`).

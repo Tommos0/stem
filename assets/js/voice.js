@@ -101,6 +101,9 @@ export function mountCall() {
         stopPlayback()
         log("(interrupted)")
         break
+      case "partial":
+        log(message.transcript ? `you: ${message.transcript}…` : "")
+        break
       case "final":
         log(message.transcript ? `you: ${message.transcript}` : "you: (speaking)")
         break

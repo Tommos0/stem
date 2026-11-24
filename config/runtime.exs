@@ -23,6 +23,13 @@ end
 config :voice_assistant, VoiceAssistantWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+# Which vendor and model a stage uses is configuration (PROV-6); a key is
+# environment and never code, and without one the stage fails its utterance
+# with a message naming it rather than crashing (PROV-7).
+config :voice_assistant, :stt,
+  provider: VoiceAssistant.Speech.STT.Groq,
+  api_key: System.get_env("GROQ_API_KEY")
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :voice_assistant, VoiceAssistantWeb.Endpoint,
