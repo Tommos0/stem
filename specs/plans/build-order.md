@@ -39,13 +39,25 @@ utterance including its silence window. No vendor is in that number, so it is
 the floor the real stages get measured against, not a `LAT-1` result. The
 browser's own microphone path has not been exercised by a machine yet.
 
-## 3. Real speech to text, streaming
+## 3. Real speech to text, streaming — done
 
 - The `STT` behaviour (`PROV-3`), the Groq provider, partial and final events
 - The provider's request building tested against an in-process `Plug`
   (`HARNESS-6`)
 
 Done when: a partial transcript appears while you are still speaking.
+
+Measured: `test/voice_assistant/call_test.exs` shows the hypothesis arriving at
+the socket while the audio is still coming in, and the final when the speech
+ends, with the provider faked; `test/voice_assistant/speech/stt/groq_test.exs`
+shows what Groq is sent and what is parsed back out of its answer, against an
+in-process `Plug`. The audio path itself is unchanged: a stage runs in its own
+process, so the echo loopback floor still measures 3 ms from the end of speech
+to the first outbound frame (the phase 2 fix measured 4 ms the same way, in
+process; phase 2's 15 ms was the same floor over a WebSocket client). Speech to
+text against Groq has not been exercised end to end: the running server has no
+`GROQ_API_KEY`, so a call reports that the stage has no key and the loopback
+answers as before.
 
 ## 4. The model, streaming, with tools
 
