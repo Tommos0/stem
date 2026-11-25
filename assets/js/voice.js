@@ -119,7 +119,33 @@ export function mountCall() {
     }
   }
 
+  // What the browser reports about the APIs capture needs. A phone has no
+  // devtools to ask, so a page that cannot capture says which capability is
+  // missing rather than only the property that happened to be undefined.
+  const capabilities = () =>
+    [
+      `secure context: ${window.isSecureContext}`,
+      `microphone API: ${typeof navigator.mediaDevices}`,
+      `AudioWorklet: ${typeof window.AudioWorklet}`,
+      `audioWorklet: ${ctx ? typeof ctx.audioWorklet : "no context yet"}`,
+      `script processor: ${ctx ? "createScriptProcessor" in ctx : "no context yet"}`,
+      `user agent: ${navigator.userAgent}`,
+    ].join("; ")
+
+  const cannotCapture = async (what) => {
+    log(`cannot capture audio: ${what} — ${capabilities()}`)
+    await stop()
+  }
+
   const start = async () => {
+    // Capture needs a secure context (https, or http on localhost): without one
+    // the microphone API is absent and there is no AudioWorklet to load.
+    if (!window.isSecureContext)
+      return cannotCapture("this page is not a secure context (https, or http on localhost)")
+
+    if (!navigator.mediaDevices?.getUserMedia)
+      return cannotCapture("this browser exposes no microphone API")
+
     // Ask for the transport's own rate: the browser's resampler converts the
     // microphone to 16 kHz (XPORT-7) and the playback buffers are already at
     // the context's rate. A browser that refuses the option falls back to the
@@ -129,7 +155,14 @@ export function mountCall() {
     } catch (_error) {
       ctx = new AudioContext()
     }
-    await ctx.audioWorklet.addModule(WORKLET_URL)
+
+    if (!ctx.audioWorklet) return cannotCapture("this browser has no AudioWorklet")
+
+    try {
+      await ctx.audioWorklet.addModule(WORKLET_URL)
+    } catch (error) {
+      return cannotCapture(`the capture worklet ${WORKLET_URL} did not load (${error.message})`)
+    }
 
     stream = await navigator.mediaDevices.getUserMedia({
       audio: {
