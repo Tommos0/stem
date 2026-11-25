@@ -47,7 +47,9 @@ without touching another:
 
 Built in: `VoiceAssistant.Speech.STT.Groq`, `…STT.OpenAI`,
 `…Chat.LLM.OpenRouter`, `…Speech.TTS.OpenAI`. A key reaches a stage from the
-environment through `config/runtime.exs`; it is never written into the tree.
+environment through `config/runtime.exs`; it is never written into the tree, and
+its variable is named for the vendor — `GROQ_API_KEY` for Groq — so the stage and
+its vendor read the same in configuration and in the environment.
 
 ## Out of scope
 
