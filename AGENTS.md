@@ -22,6 +22,13 @@ The repo is `stem`; the OTP app and module prefix are `VoiceAssistant`.
 - Use the `mix precommit` alias when you are done with all changes and fix any pending issues. Plain `mix precommit`: no command inherits `MIX_ENV`, so the alias's `preferred_envs` applies and it runs the tests in `test`. A test run is a `shell` call — there is no `run_tests` tool — so give a suite run a longer `timeout_seconds` than the shell's default.
 - Commit to git whenever you finish a feature (after `mix precommit` passes). Use a `feat: <summary>` message (or `fix:`/`docs:` etc. as appropriate), and commit only that feature's changes. Never commit a half-finished feature.
 - Work out from the change itself whether it can break old data. For every change, ask what persisted data the code you touched reads and writes (call transcripts, user settings, fixtures) and whether the change alters that: a new or removed field, a different value or meaning, a renamed file or key. If it does not, say so and move on. If it does, decide which it is — the new code still reads what an older version wrote (backward compatible), or it does not and the change needs a migration (a read-time fallback, a one-off rewrite, and a test that loads a fixture written in the old shape) — and state which in the spec's `## Stored data` section or the commit message. Do not go looking through the user's data: the question is about the code's shapes, not about inspecting stored files.
+- The dev server listens on **4010** (`config/dev.exs`, and the README says so);
+  `PORT` overrides it. Trust the URL the server prints when it starts rather
+  than a number from memory. A shell command cannot check it: a command has its
+  own network view, so `curl 127.0.0.1:4010` fails even while the page the user
+  is looking at is being served — read the server's own terminal instead, and a
+  server started in a jailed terminal is reachable by the browser just as one
+  started outside it is.
 - When the user states a standing preference, rule or workflow ("whenever you…", "always…", "never…", "from now on…"), record it in this file in the same turn, as a bullet under "Always" (or in the matching `docs/agents/` file if it is topic-specific, then say so here). Don't just acknowledge it verbally. Then tell the user which file and line you updated.
 
 ## Read before you…
