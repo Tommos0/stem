@@ -32,6 +32,8 @@ thing all of them actually have in common.
   no network and no key.
 - **PROV-9** A provider that returns malformed or unexpected data yields an
   error the pipeline handles (`PIPE-7`) and never a crash.
+- **PROV-10** A stage's request goes through the proxy the environment names
+  (`https_proxy`, else `http_proxy`), which the HTTP client does not read itself.
 
 ## Configuration
 
@@ -50,6 +52,11 @@ Built in: `VoiceAssistant.Speech.STT.Groq`, `…STT.OpenAI`,
 environment through `config/runtime.exs`; it is never written into the tree, and
 its variable is named for the vendor — `GROQ_API_KEY` for Groq — so the stage and
 its vendor read the same in configuration and in the environment.
+
+The proxy is not a per-stage setting (PROV-10): a stage hands its request the
+proxy the environment names, because the HTTP client does not read those
+variables itself, and a network that needs one is otherwise a network where
+every stage fails on name resolution.
 
 ## Out of scope
 
@@ -73,7 +80,7 @@ its vendor read the same in configuration and in the environment.
 
 ## Tests
 
-- `test/voice_assistant/providers_test.exs` (PROV-1, PROV-6, PROV-7) — each stage's provider comes from configuration and the call's own modules name no vendor; a key comes from the stage's options or its configuration, and a missing one is reported by name rather than raised.
+- `test/voice_assistant/providers_test.exs` (PROV-1, PROV-6, PROV-7, PROV-10) — each stage's provider comes from configuration and the call's own modules name no vendor; a key comes from the stage's options or its configuration, and a missing one is reported by name rather than raised; the proxy the environment names becomes the request options the HTTP client takes, and a value that is not a URL is no proxy rather than a crash.
 - `test/voice_assistant/speech/stt_test.exs` (PROV-2, PROV-3, PROV-9) — a stage is opened, fed audio and sends hypotheses before the speech ends, and a final on close of speech; closing it abandons the stream with no further events; a provider's failure or malformed hypothesis arrives as an event and never as a crash.
 - `test/voice_assistant/speech/stt/groq_test.exs` (PROV-7, PROV-8, PROV-9) — the request built against an in-process `Plug`: the WAV the audio is wrapped in, the model and the bearer key, and the transcript parsed out of the response; a missing key, an HTTP error and an unexpected payload each come back as an error.
 - `test/voice_assistant/call_test.exs` (PROV-3) — the call opens the configured stage and passes the hypotheses and the final it emits to the socket.

@@ -30,6 +30,11 @@ config :voice_assistant, :stt,
   provider: VoiceAssistant.Speech.STT.Groq,
   api_key: System.get_env("GROQ_API_KEY")
 
+# A stage's request goes through the proxy the environment names, when it names
+# one (PROV-10): Req and Finch do not read those variables themselves, so
+# without this a network behind a proxy fails every stage on name resolution.
+config :voice_assistant, :req_options, VoiceAssistant.Providers.req_options()
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :voice_assistant, VoiceAssistantWeb.Endpoint,

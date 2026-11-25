@@ -63,6 +63,7 @@ defmodule VoiceAssistant.Speech.STT.Groq do
         ]
       ]
       |> put_plug(settings)
+      |> put_proxy()
 
     case Req.post(request) do
       {:ok, %{status: 200, body: %{"text" => text}}} when is_binary(text) -> {:ok, text}
@@ -104,5 +105,11 @@ defmodule VoiceAssistant.Speech.STT.Groq do
       nil -> request
       plug -> Keyword.put(request, :plug, plug)
     end
+  end
+
+  # The proxy the environment names, when it names one (PROV-10): the HTTP
+  # client does not read those variables itself.
+  defp put_proxy(request) do
+    Keyword.merge(request, Application.get_env(:voice_assistant, :req_options, []))
   end
 end

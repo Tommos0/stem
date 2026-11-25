@@ -53,6 +53,47 @@ defmodule VoiceAssistant.Providers do
     end
   end
 
+  @doc """
+  The request options a stage needs to reach its vendor (PROV-10).
+
+  The HTTP client does not read the proxy variables itself, so a request that
+  has to go through one — a chat's proxy, a corporate network — dies on name
+  resolution unless the proxy is handed to it. `https_proxy` is what a call to an
+  `https` vendor wants, `http_proxy` the fallback; a value that is not a URL is
+  no proxy rather than a crash.
+  """
+  @spec req_options() :: keyword()
+  def req_options do
+    req_options(System.get_env("https_proxy") || System.get_env("http_proxy"))
+  end
+
+  @spec req_options(String.t() | nil) :: keyword()
+  def req_options(nil), do: []
+  def req_options(""), do: []
+
+  def req_options(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{scheme: scheme, host: host, port: port} = uri
+      when scheme in ["http", "https"] and is_binary(host) and is_integer(port) ->
+        # Mint takes the proxy as a connection option, which Req calls `:conn_opts`.
+        conn_opts =
+          [proxy: {scheme |> String.to_existing_atom(), host, port, []}]
+          |> with_proxy_authorization(uri.userinfo)
+
+        [finch: [conn_opts: conn_opts]]
+
+      _ ->
+        []
+    end
+  end
+
+  defp with_proxy_authorization(conn_opts, nil), do: conn_opts
+
+  defp with_proxy_authorization(conn_opts, userinfo) do
+    headers = [{"proxy-authorization", "Basic " <> Base.encode64(userinfo)}]
+    Keyword.put(conn_opts, :proxy_headers, headers)
+  end
+
   defp provider_module(configured, stage),
     do: Keyword.get(configured, :provider) || Map.get(@builtin, stage)
 

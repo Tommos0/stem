@@ -50,6 +50,40 @@ defmodule VoiceAssistant.ProvidersTest do
     assert {:error, _} = Providers.key(:stt, api_key: "")
   end
 
+  test "the proxy the environment names becomes the request options (PROV-10)" do
+    assert Providers.req_options("http://127.0.0.1:34128") ==
+             [finch: [conn_opts: [proxy: {:http, "127.0.0.1", 34128, []}]]]
+
+    assert [finch: [conn_opts: conn_opts]] = Providers.req_options("https://proxy.internal:8080")
+    assert conn_opts[:proxy] == {:https, "proxy.internal", 8080, []}
+
+    # Credentials in the proxy URL are sent to the proxy, not to the vendor.
+    assert [finch: [conn_opts: conn_opts]] = Providers.req_options("http://user:pw@proxy:3128")
+    assert [{"proxy-authorization", "Basic " <> _}] = conn_opts[:proxy_headers]
+  end
+
+  test "the environment's own proxy is what a request gets (PROV-10)" do
+    original = System.get_env("https_proxy")
+
+    System.put_env("https_proxy", "http://127.0.0.1:34128")
+
+    on_exit(fn ->
+      if original,
+        do: System.put_env("https_proxy", original),
+        else: System.delete_env("https_proxy")
+    end)
+
+    assert [finch: [conn_opts: [proxy: {:http, "127.0.0.1", 34128, []}]]] =
+             Providers.req_options()
+  end
+
+  test "no proxy, or a value that is not one, is no options at all (PROV-10)" do
+    assert Providers.req_options(nil) == []
+    assert Providers.req_options("") == []
+    assert Providers.req_options("not a url") == []
+    assert Providers.req_options("127.0.0.1:34128") == []
+  end
+
   test "the call path's own modules name no vendor (PROV-1)" do
     paths = Path.wildcard("lib/voice_assistant/*.ex") -- ["lib/voice_assistant/providers.ex"]
 
