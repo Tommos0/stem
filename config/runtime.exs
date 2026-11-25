@@ -20,8 +20,13 @@ if System.get_env("PHX_SERVER") do
   config :voice_assistant, VoiceAssistantWeb.Endpoint, server: true
 end
 
-config :voice_assistant, VoiceAssistantWeb.Endpoint,
-  http: [port: String.to_integer(System.get_env("PORT", "4000"))]
+# The port is the environment's when it names one, and otherwise the
+# environment's own configuration: dev.exs binds 127.0.0.1:4010 and the README
+# tells you to open that, so a default here would quietly move the dev server to
+# another port than the one that is documented.
+if port = System.get_env("PORT") do
+  config :voice_assistant, VoiceAssistantWeb.Endpoint, http: [port: String.to_integer(port)]
+end
 
 # Which vendor and model a stage uses is configuration (PROV-6); a key is
 # environment and never code, and without one the stage fails its utterance
