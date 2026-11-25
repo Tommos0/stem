@@ -28,10 +28,20 @@ streaming however it is documented.
   half-second, is enough for a quiet room and is what phase 2 starts with. It
   fails in a café; a tiny VAD model is the upgrade, and it goes behind the same
   interface.
-- Hysteresis matters more than the threshold: speech starts when the level
-  clears a high bar for two frames, and ends when it stays under a lower bar for
-  the whole silence window. One threshold gives you a stutter that starts and
-  ends an utterance on the same breath.
+- Hysteresis matters more than the threshold: speech starts only after the level
+  has stayed above a high bar for `:onset_confirm_ms`, and ends when it stays
+  under a lower bar for the whole silence window. One threshold gives you a
+  stutter that starts and ends an utterance on the same breath; one frame gives
+  you a keypress in the transcript (`TURN-10`).
+- An onset is confirmed, not assumed, and confirmation must not cost a syllable:
+  the frames of the `:pre_roll_ms` before it are the utterance's first audio, so
+  the consonant that announced the speech is inside what is transcribed. The
+  pre-roll is also why a quiet call holds a bounded amount of audio and not an
+  unbounded one — only that window is kept between utterances.
+- The other half of the gate is at the end (`TURN-11`): an utterance with less
+  than `:min_utterance_ms` above the threshold is dropped, its stage stopped
+  rather than closed, so no vendor is asked for a final. That, and not the
+  threshold, is what keeps a cough out of the transcript.
 - Never let the assistant's own output reach the detector (`TURN-8`). The
   browser's echo cancellation handles the acoustic path; the server-side guard
   is that outbound frames are only ever written to the socket, never fed back

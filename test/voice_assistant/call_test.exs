@@ -63,7 +63,7 @@ defmodule VoiceAssistant.CallTest do
     assert_receive {:voice, {:state, :speaking}}, 500
     assert_receive {:voice, {:audio, _}}, 500
 
-    TestAudio.feed(id, TestAudio.tone(20))
+    TestAudio.feed(id, TestAudio.tone(60))
 
     assert_receive {:voice, {:interrupted, %{reason: :barge_in}}}, 500
     assert_receive {:voice, {:state, :listening}}, 500
@@ -75,7 +75,7 @@ defmodule VoiceAssistant.CallTest do
     TestAudio.feed(id, TestAudio.tone(60))
     TestAudio.feed(id, TestAudio.silence(120))
     assert_receive {:voice, {:state, :thinking}}, 500
-    TestAudio.feed(id, TestAudio.tone(20))
+    TestAudio.feed(id, TestAudio.tone(60))
 
     assert_receive {:voice, {:state, :listening}}, 500
     assert Call.state(id) == :listening
@@ -131,7 +131,7 @@ defmodule VoiceAssistant.CallTest do
     TestAudio.feed(id, TestAudio.silence(120))
     assert_receive {:voice, {:state, :speaking}}, 1000
 
-    TestAudio.feed(id, TestAudio.tone(20))
+    TestAudio.feed(id, TestAudio.tone(60))
 
     assert_receive {:voice, {:interrupted, %{reason: :barge_in}}}, 500
     refute_receive {:voice, {:final, _}}, 300
@@ -156,6 +156,58 @@ defmodule VoiceAssistant.CallTest do
     assert_receive {:voice, {:state, :speaking}}, 1000
     assert_receive {:voice, {:audio, audio}}, 500
     assert byte_size(audio) > 0
+  end
+
+  # TURN-10: a click that never holds above the threshold is not an utterance,
+  # so no stage is opened and no vendor is asked anything.
+  test "a click that never confirms opens no stage (TURN-10)" do
+    {id, _pid} = start_stt_call()
+
+    TestAudio.feed(id, TestAudio.tone(20))
+    TestAudio.feed(id, TestAudio.silence(200))
+
+    refute_receive {:voice, {:state, :thinking}}, 200
+    refute_receive {:voice, {:log, %{text: "open" <> _}}}, 100
+    refute_receive {:voice, {:final, _}}, 100
+    assert Call.state(id) == :idle
+  end
+
+  # TURN-10: the utterance starts with the frames the confirmation kept, not
+  # with the frame that confirmed it.
+  test "the pre-roll is the utterance's first audio (TURN-10)" do
+    id = "call-preroll-#{System.unique_integer([:positive])}"
+
+    {:ok, _pid} = Call.start(id, self(), stt: VoiceAssistant.FakeSTT.defaults(), pre_roll_ms: 100)
+    on_exit(fn -> Call.close(id) end)
+
+    TestAudio.feed(id, TestAudio.tone(20))
+    TestAudio.feed(id, TestAudio.silence(40))
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    # 60 ms of speech and the 100 ms silence window would be this much; the tone
+    # and the quiet that came before the confirmation are on top of it.
+    audio = collect_audio()
+    assert byte_size(audio) > (60 + 100) * 32
+  end
+
+  # TURN-11: speech that never grows past the minimum is dropped — no final, no
+  # transcript, and the call does not move.
+  test "an utterance too short to transcribe leaves no transcript (TURN-11)" do
+    id = "call-short-#{System.unique_integer([:positive])}"
+
+    {:ok, _pid} =
+      Call.start(id, self(), stt: VoiceAssistant.FakeSTT.defaults(), min_utterance_ms: 200)
+
+    on_exit(fn -> Call.close(id) end)
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:log, %{text: "discarded, 60 ms of speech"}}}, 500
+    refute_receive {:voice, {:final, _}}, 200
+    refute_receive {:voice, {:state, :thinking}}, 100
+    assert Call.state(id) == :listening
   end
 
   # LOG-1, LOG-2: a line per event, in the order the events happen, each with

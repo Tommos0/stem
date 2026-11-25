@@ -19,7 +19,8 @@ and what did it cost a vendor.
 - **LOG-1** A call emits a log line for each of its pipeline events as it
   happens, in the order they happen: state change, voice-activity onset and end,
   stage open, stage request with the length of audio it carries, hypothesis,
-  stage close, barge-in, error, timing, and call end.
+  stage close, an utterance dropped for being too short (`specs/turn-taking.md`,
+  TURN-11), barge-in, error, timing, and call end.
 - **LOG-2** A log line carries a monotonic time in milliseconds since the call
   started, a kind, and a one-line text.
 - **LOG-3** The onset and end lines record the level of the frame that decided

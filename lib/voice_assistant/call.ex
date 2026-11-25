@@ -60,6 +60,10 @@ defmodule VoiceAssistant.Call do
       started_at: now(),
       state: :idle,
       buffer: [],
+      pending: [],
+      pre_roll_ms: Keyword.get(opts, :pre_roll_ms, Keyword.get(settings, :pre_roll_ms, 300)),
+      min_utterance_ms:
+        Keyword.get(opts, :min_utterance_ms, Keyword.get(settings, :min_utterance_ms, 240)),
       utterance: nil,
       utterance_pid: nil,
       sup: nil,
@@ -172,25 +176,72 @@ defmodule VoiceAssistant.Call do
     end
   end
 
-  defp collect(%{state: :listening} = state, frame) do
-    state |> Map.put(:buffer, [frame | state.buffer]) |> push(frame)
+  # Mid-utterance a frame joins the buffer; between utterances only the pre-roll
+  # is kept, so a confirmed onset begins with the sound that announced it
+  # (TURN-10) and a call that sits quiet holds a bounded amount of audio.
+  defp collect(state, frame) do
+    if VAD.speaking?(state.vad) do
+      state |> Map.put(:buffer, [frame | state.buffer]) |> push(frame)
+    else
+      Map.put(state, :pending, pre_roll(state.pending, frame, state))
+    end
   end
 
-  defp collect(state, _frame), do: state
+  # The newest frames that fit in `:pre_roll_ms`, newest first like the buffer.
+  defp pre_roll(pending, frame, state) do
+    limit = div(state.sample_rate * 2 * state.pre_roll_ms, 1000)
+    trim([frame | pending], limit)
+  end
+
+  defp trim(frames, limit), do: trim(frames, limit, 0)
+
+  defp trim([], _limit, _bytes), do: []
+
+  defp trim([frame | older], limit, bytes) do
+    if bytes + byte_size(frame) <= limit,
+      do: [frame | trim(older, limit, bytes + byte_size(frame))],
+      else: []
+  end
 
   defp speech_start(state, frame) do
     state =
       if state.state in [:speaking, :thinking], do: interrupt(state, :barge_in), else: state
 
+    # The pre-roll is the utterance's first audio, so confirming the onset costs
+    # no syllable; the stage is fed from the front of it (TURN-10).
+    buffer = [frame | state.pending]
+
+    state =
+      state
+      |> open_stage()
+      |> Map.merge(%{state: :listening, buffer: buffer, pending: []})
+      |> notify_state()
+
+    Enum.each(Enum.reverse(buffer), &push(state, &1))
     state
-    |> open_stage()
-    |> Map.put(:state, :listening)
-    |> Map.put(:buffer, [frame])
-    |> push(frame)
-    |> notify_state()
   end
 
   defp speech_end(%{state: :listening} = state) do
+    if VAD.spoken_ms(state.vad) < state.min_utterance_ms do
+      discard(state)
+    else
+      end_of_speech(state)
+    end
+  end
+
+  defp speech_end(state), do: state
+
+  # Too little speech to be worth a request: the stage is stopped rather than
+  # closed, so no vendor is asked for a final, nothing is transcribed and the
+  # call does not move (TURN-11).
+  defp discard(state) do
+    state
+    |> Map.merge(%{buffer: [], pending: []})
+    |> stop_stage()
+    |> log("utterance", "discarded, #{VAD.spoken_ms(state.vad)} ms of speech")
+  end
+
+  defp end_of_speech(state) do
     audio = state.buffer |> Enum.reverse() |> IO.iodata_to_binary()
 
     state =
@@ -213,8 +264,6 @@ defmodule VoiceAssistant.Call do
     |> Map.put(:utterance_pid, pid)
     |> notify_state()
   end
-
-  defp speech_end(state), do: state
 
   defp interrupt(state, reason) do
     state = log(state, "barge_in", "spoken over while #{state.state}")

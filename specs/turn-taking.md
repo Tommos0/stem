@@ -13,6 +13,15 @@ record: a reply that was half spoken must not be in the transcript as though it
 had been said in full, or the next turn is answering something the user never
 heard.
 
+What makes this hard on the way in is noise. An energy threshold on its own says
+"speech" to a door, a cough or a keypress, and everything downstream is paid for
+it: a request to a vendor, a transcript, a spoken reply, and a reply cut off
+mid-word the moment the next sound arrives. So an onset is confirmed rather than
+assumed — a run of audio has to hold above the threshold long enough to be a
+voice, its first frames are kept so that confirming it costs no syllable — and
+an utterance that never grows past the shortest thing worth transcribing is
+dropped before any request reaches a provider.
+
 ## Requirements
 
 - **TURN-1** A call is in exactly one state: `idle`, `listening`, `thinking` or
@@ -34,18 +43,38 @@ heard.
   voice-activity detection, and it is not transcribed.
 - **TURN-9** A call with no speech for a configured idle timeout ends, and its
   end is written to the transcript with its reason.
+- **TURN-10** Speech starts only after `:onset_confirm_ms` of consecutive audio
+  above the speech threshold, and the audio before that confirmation, up to
+  `:pre_roll_ms`, is the utterance's first audio.
+- **TURN-11** An utterance holding less than `:min_utterance_ms` of audio above
+  the speech threshold is discarded when the silence window ends: its stage is
+  stopped rather than closed, no transcript is emitted, and the call stays
+  listening.
 
 ## Terms
 
 - **Barge-in** — the user starting to speak while the assistant is speaking or
   thinking, which cancels what is in flight.
+- **Onset confirmation** — the run of audio above the speech threshold that has
+  to accumulate before the detector calls it speech.
+- **Pre-roll** — the frames kept from just before a confirmed onset, so the
+  utterance starts where the sound did rather than where it was believed.
 
 ## Configuration
 
-- `:end_of_speech_silence_ms` — the silence window that ends an utterance
-  (TURN-3)
-- `:barge_in_energy_threshold` — the level that counts as speech rather than
+- `:speech_threshold` — the level a frame clears to count as speech rather than
   noise (TURN-3)
+- `:end_threshold` — the level below which a frame counts as silence, lower so
+  that one threshold does not start and end an utterance on the same breath
+  (TURN-3)
+- `:silence_ms` — the silence window that ends an utterance (TURN-3)
+- `:onset_confirm_ms` — 120 (TURN-10), chosen to sit inside `:barge_in_silence_ms`
+  of 150 (`specs/latency.md`, LAT-2): detection may not spend the whole budget
+  before the outbound stream has even been told to stop
+- `:pre_roll_ms` — 300 (TURN-10), more than a confirmation window, so the
+  consonant that started the utterance is inside the audio that is transcribed
+- `:min_utterance_ms` — 240 (TURN-11), the shortest run of speech worth a
+  request to a provider
 - `:idle_timeout_ms` — TURN-9
 
 ## Out of scope
@@ -57,7 +86,7 @@ heard.
 
 ## Tests
 
-- `test/voice_assistant/call_test.exs` (TURN-1, TURN-2, TURN-3, TURN-4, TURN-5, TURN-8) — the four states and the events that announce them, speech moving the call between them, barge-in out of both `speaking` and `thinking`, and the echo loop settling back to `listening` instead of transcribing its own output.
-- `test/voice_assistant/vad_test.exs` (TURN-3) — onset, the silence window that ends an utterance, and the pause inside it that must not.
+- `test/voice_assistant/call_test.exs` (TURN-1, TURN-2, TURN-3, TURN-4, TURN-5, TURN-8, TURN-10, TURN-11) — the four states and the events that announce them, speech moving the call between them, barge-in out of both `speaking` and `thinking`, the echo loop settling back to `listening` instead of transcribing its own output, the pre-roll inside the audio a confirmed utterance sends, and an utterance too short to count leaving no stage, no transcript and no reply.
+- `test/voice_assistant/vad_test.exs` (TURN-3, TURN-10) — onset only after the confirmation window, a run shorter than it that never starts speech, the silence window that ends an utterance, and the pause inside it that must not.
 - No test: TURN-6, TURN-7 — what an interrupted reply leaves behind is a question about the transcript, which arrives in phase 7 (`specs/conversation.md`, CONV-3); there is nothing yet to leave a mark in.
 - No test: TURN-9 — the idle timeout is implemented (`lib/voice_assistant/call.ex`) but a test waits out a real timeout or reaches into a timer, so it gets its short configured value with the rest of the harness (phase 6, `specs/harness.md`).

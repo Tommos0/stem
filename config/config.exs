@@ -63,7 +63,11 @@ config :voice_assistant, :voice,
   frame_ms: 20,
   max_frame_ms: 100,
   idle_timeout_ms: 120_000,
-  vad: [speech_threshold: 0.045, end_threshold: 0.02, silence_ms: 800],
+  vad: [speech_threshold: 0.045, end_threshold: 0.02, silence_ms: 800, onset_confirm_ms: 120],
+  # The gate against noise (TURN-10, TURN-11): the audio kept from before a
+  # confirmed onset, and the least speech worth a request to a vendor.
+  pre_roll_ms: 300,
+  min_utterance_ms: 240,
   # How many lines of a call's log the page keeps (LOG-6).
   call_log_lines: 500
 
