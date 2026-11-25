@@ -118,6 +118,26 @@ defmodule VoiceAssistant.Speech.STTTest do
     refute_receive {^tag, {:final, _}}, 100
   end
 
+  # LOG-1: what the stage asks its vendor, and with how much audio, is a line
+  # the call's log carries.
+  test "a request to the vendor is a line with the audio it carries (LOG-1)", %{tag: tag} do
+    stream = open(tag, settings())
+
+    STT.push(stream, TestAudio.tone(100))
+
+    assert_receive {^tag, {:request, %{kind: :partial, audio_ms: 100}}}, 500
+  end
+
+  test "closing asks for the final hypothesis, and the line says so (LOG-1)", %{tag: tag} do
+    stream = open(tag, settings())
+
+    STT.push(stream, TestAudio.tone(100))
+    STT.close(stream)
+
+    assert_receive {^tag, {:request, %{kind: :final, audio_ms: 100}}}, 500
+    assert_receive {^tag, {:final, _text}}, 500
+  end
+
   defp settings(extra \\ []), do: Keyword.merge(FakeSTT.defaults(), extra)
 
   # A stage the tests opened themselves, closed with the test: shortened to the

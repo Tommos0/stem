@@ -174,6 +174,10 @@ defmodule VoiceAssistant.Speech.STT.Stream do
 
     timeout = Keyword.get(settings, :timeout_ms, 10_000)
 
+    # What the vendor is asked, and with how much audio: the line a stray
+    # transcript is traced back through (LOG-1).
+    state = event(state, {:request, %{kind: kind, audio_ms: audio_ms(state)}})
+
     request = %{
       ref: ref,
       pid: pid,

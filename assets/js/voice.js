@@ -22,6 +22,7 @@ export function mountCall() {
   const levelEl = document.getElementById("call-level")
   const timingEl = document.getElementById("call-timing")
   const transcriptEl = document.getElementById("call-transcript")
+  const logEl = document.getElementById("call-log")
 
   let ws = null
   let ctx = null
@@ -42,6 +43,20 @@ export function mountCall() {
 
   const log = (line) => {
     transcriptEl.textContent = line
+  }
+
+  // The call's own log, as the server sends it (LOG-5, LOG-6): one line per
+  // event, newest last and scrolled to, and the pane keeps only the most recent
+  // LOG_LINES lines so a long call does not grow the page without bound.
+  const LOG_LINES = Number(logEl?.dataset.lines) || 500
+  let logLines = []
+
+  const appendLog = (message) => {
+    if (!logEl) return
+    logLines.push(`${message.at} ms  ${message.kind}  ${message.text}`)
+    if (logLines.length > LOG_LINES) logLines = logLines.slice(-LOG_LINES)
+    logEl.textContent = logLines.join("\n")
+    logEl.scrollTop = logEl.scrollHeight
   }
 
   const stopPlayback = () => {
@@ -91,7 +106,12 @@ export function mountCall() {
 
     switch (message.type) {
       case "started":
+        logLines = []
+        if (logEl) logEl.textContent = ""
         log("")
+        break
+      case "log":
+        appendLog(message)
         break
       case "state":
         setState(message.state)

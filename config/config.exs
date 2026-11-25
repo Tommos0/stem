@@ -63,7 +63,9 @@ config :voice_assistant, :voice,
   frame_ms: 20,
   max_frame_ms: 100,
   idle_timeout_ms: 120_000,
-  vad: [speech_threshold: 0.045, end_threshold: 0.02, silence_ms: 800]
+  vad: [speech_threshold: 0.045, end_threshold: 0.02, silence_ms: 800],
+  # How many lines of a call's log the page keeps (LOG-6).
+  call_log_lines: 500
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

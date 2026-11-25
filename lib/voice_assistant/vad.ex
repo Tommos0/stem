@@ -7,6 +7,10 @@ defmodule VoiceAssistant.VAD do
   than one, because a single one starts and ends an utterance on the same
   breath.
 
+  The level of the frame just fed is kept on the struct, so the call can say
+  what it heard at the moment it decided: the onset line a strange call is read
+  from (LOG-3).
+
   The silence window is counted in the milliseconds of audio that arrive, taken
   from each frame's own length, not from a configured frame size: the transport
   allows frames up to 100 ms (`specs/transport.md`, XPORT-2), so a window
@@ -22,7 +26,8 @@ defmodule VoiceAssistant.VAD do
             end_threshold: 0.02,
             silence_ms: 800,
             speaking?: false,
-            quiet_ms: 0
+            quiet_ms: 0,
+            level: 0.0
 
   @type event :: :none | :speech_start | :speech_end
   @type t :: %__MODULE__{}
@@ -36,6 +41,7 @@ defmodule VoiceAssistant.VAD do
   def push(%__MODULE__{} = vad, frame) do
     level = Audio.rms(frame)
     ms = duration_ms(vad, frame)
+    vad = %{vad | level: level}
 
     cond do
       not vad.speaking? and level >= vad.speech_threshold ->

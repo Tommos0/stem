@@ -22,7 +22,8 @@ someone forgot to set.
   16 kHz, each at most 100 ms of audio.
 - **XPORT-3** Outbound audio is binary frames in the same format.
 - **XPORT-4** Control messages are JSON text frames: state, partial transcript,
-  final transcript, reply text, tool event and error.
+  final transcript, reply text, tool event, error and a call log line
+  (`specs/call-log.md`, LOG-2).
 - **XPORT-5** A frame addressed to a call other than the socket's own is refused
   and the socket is closed.
 - **XPORT-6** The LiveView pages do not carry audio: the meter, the transcript

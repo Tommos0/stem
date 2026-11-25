@@ -13,7 +13,7 @@ defmodule VoiceAssistant.Call do
 
   use GenServer, restart: :temporary
 
-  alias VoiceAssistant.{Providers, Utterance, VAD}
+  alias VoiceAssistant.{CallLog, Providers, Utterance, VAD}
   alias VoiceAssistant.Speech.STT
 
   @registry VoiceAssistant.CallRegistry
@@ -57,6 +57,7 @@ defmodule VoiceAssistant.Call do
       frame_ms: Keyword.get(settings, :frame_ms, 20),
       idle_timeout_ms: Keyword.get(settings, :idle_timeout_ms, 120_000),
       vad: VAD.new(Keyword.get(settings, :vad, [])),
+      started_at: now(),
       state: :idle,
       buffer: [],
       utterance: nil,
@@ -106,7 +107,11 @@ defmodule VoiceAssistant.Call do
       |> notify_state()
       |> arm_idle()
 
-    send(state.socket, {:voice, {:timing, first_audio_ms(state)}})
+    ms = first_audio_ms(state)
+
+    state = log(state, "timing", if(ms, do: "#{ms} ms to first audio", else: "no first audio"))
+
+    send(state.socket, {:voice, {:timing, ms}})
     {:noreply, state}
   end
 
@@ -115,6 +120,7 @@ defmodule VoiceAssistant.Call do
 
   def handle_info(:idle_timeout, state) do
     if state.state == :idle do
+      state = log(state, "call_end", "idle timeout")
       notify(state, {:call_end, :idle_timeout})
       {:stop, :normal, stop_stage(state)}
     else
@@ -128,17 +134,22 @@ defmodule VoiceAssistant.Call do
   # from a stage the call has moved on from is not the call's business.
   def handle_info({tag, {:partial, text}}, %{stt_tag: tag} = state) do
     notify(state, {:partial, %{transcript: text}})
-    {:noreply, state}
+    {:noreply, log(state, "stt", "partial #{inspect(text)}")}
   end
 
   def handle_info({tag, {:final, text}}, %{stt_tag: tag} = state) do
     notify(state, {:final, %{transcript: text}})
-    {:noreply, %{state | stt: nil, stt_tag: nil}}
+    {:noreply, log(%{state | stt: nil, stt_tag: nil}, "stt", "final #{inspect(text)}")}
+  end
+
+  # What the stage asked its vendor, and with how much audio (LOG-1).
+  def handle_info({tag, {:request, %{kind: kind, audio_ms: ms}}}, %{stt_tag: tag} = state) do
+    {:noreply, log(state, "stt", "#{kind} request, #{ms} ms of audio")}
   end
 
   def handle_info({tag, {:error, reason}}, %{stt_tag: tag} = state) do
     notify(state, {:error, reason})
-    {:noreply, %{state | stt: nil, stt_tag: nil}}
+    {:noreply, log(%{state | stt: nil, stt_tag: nil}, "error", inspect(reason))}
   end
 
   def handle_info(_other, state), do: {:noreply, state}
@@ -150,9 +161,14 @@ defmodule VoiceAssistant.Call do
     state = %{state | vad: vad}
 
     case event do
-      :speech_start -> speech_start(state, frame)
-      :speech_end -> speech_end(state)
-      :none -> collect(state, frame)
+      :speech_start ->
+        state |> log("speech", "start, level #{CallLog.level(vad.level)}") |> speech_start(frame)
+
+      :speech_end ->
+        state |> log("speech", "end, level #{CallLog.level(vad.level)}") |> speech_end()
+
+      :none ->
+        collect(state, frame)
     end
   end
 
@@ -201,6 +217,8 @@ defmodule VoiceAssistant.Call do
   defp speech_end(state), do: state
 
   defp interrupt(state, reason) do
+    state = log(state, "barge_in", "spoken over while #{state.state}")
+
     if state.utterance_pid, do: DynamicSupervisor.terminate_child(state.sup, state.utterance_pid)
 
     if state.state == :speaking, do: notify(state, {:interrupted, %{reason: reason}})
@@ -221,9 +239,12 @@ defmodule VoiceAssistant.Call do
 
     case STT.open(state.stt_provider, self(), tag, state.stt_settings) do
       {:ok, stt} ->
-        %{state | stt: stt, stt_tag: tag}
+        state
+        |> log("stt", "open #{inspect(state.stt_provider)}, #{state.stt_settings[:model]}")
+        |> Map.merge(%{stt: stt, stt_tag: tag})
 
       {:error, message} ->
+        state = log(state, "stt", "open failed: #{message}")
         notify(state, {:error, {:stt, message}})
         %{state | stt: nil, stt_tag: nil}
     end
@@ -241,7 +262,7 @@ defmodule VoiceAssistant.Call do
 
   defp close_stage(%{stt: stt} = state) do
     STT.close(stt)
-    state
+    log(state, "stt", "close")
   end
 
   # A cancelled utterance abandons its stage rather than asking it for anything
@@ -257,11 +278,18 @@ defmodule VoiceAssistant.Call do
 
   defp notify_state(state) do
     notify(state, {:state, state.state})
-    state
+    log(state, "state", to_string(state.state))
   end
 
   defp notify(%{socket: socket}, event) when is_pid(socket), do: send(socket, {:voice, event})
   defp notify(_state, _event), do: :ok
+
+  # One line per event for the page's log (LOG-1, LOG-2). Nothing waits on it:
+  # it is a message to the socket like any other control event (LOG-4).
+  defp log(state, kind, text) do
+    notify(state, {:log, CallLog.line(state.started_at, kind, text)})
+    state
+  end
 
   defp stamp(state, key), do: %{state | stamps: Map.put(state.stamps, key, now())}
 

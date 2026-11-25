@@ -59,6 +59,23 @@ defmodule VoiceAssistantWeb.CallSocketTest do
     assert %{"type" => "partial", "transcript" => "half a sen"} = Jason.decode!(reply)
   end
 
+  # LOG-2, LOG-4: a log line is a control frame of its own, carrying its time,
+  # its kind and its text.
+  test "a log line goes back as a control frame (LOG-2, LOG-4)" do
+    {:ok, state} = CallSocket.init(%{})
+    line = %{at: 42, kind: "speech", text: "start, level 0.070"}
+
+    assert {:push, {:text, reply}, ^state} =
+             CallSocket.handle_info({:voice, {:log, line}}, state)
+
+    assert %{
+             "type" => "log",
+             "at" => 42,
+             "kind" => "speech",
+             "text" => "start, level 0.070"
+           } = Jason.decode!(reply)
+  end
+
   test "a message that is not JSON is refused (XPORT-8)" do
     {:ok, state} = CallSocket.init(%{})
 

@@ -158,6 +158,85 @@ defmodule VoiceAssistant.CallTest do
     assert byte_size(audio) > 0
   end
 
+  # LOG-1, LOG-2: a line per event, in the order the events happen, each with
+  # the time since the call started.
+  test "the call emits a line per event, in order and with a monotonic time (LOG-1, LOG-2)" do
+    {id, _pid} = start_stt_call()
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    lines = log_lines()
+
+    for %{at: at, kind: kind, text: text} <- lines do
+      assert is_integer(at) and at >= 0
+      assert is_binary(kind) and kind != ""
+      assert is_binary(text)
+      refute String.contains?(text, "\n")
+    end
+
+    times = Enum.map(lines, & &1.at)
+    assert times == Enum.sort(times)
+
+    texts = Enum.map(lines, & &1.text)
+    assert index_of(texts, "start, level") < index_of(texts, "open VoiceAssistant.FakeSTT")
+    assert index_of(texts, "open VoiceAssistant.FakeSTT") < index_of(texts, "end, level")
+    assert index_of(texts, "end, level") < index_of(texts, "close")
+    assert Enum.any?(texts, &(&1 =~ ~r/^(partial|final) request, \d+ ms of audio$/))
+    assert "thinking" in texts
+  end
+
+  # LOG-3: the line that decides an utterance says what it heard.
+  test "the onset line records the level that decided it (LOG-3)" do
+    {id, _pid} = start_stt_call()
+
+    TestAudio.feed(id, TestAudio.tone(60))
+
+    assert_receive {:voice, {:log, %{kind: "speech", text: text}}}, 500
+    assert text =~ ~r/^start, level 0\.\d{3}$/
+  end
+
+  # LOG-4: the line is a message to the socket, and the audio path does not wait
+  # for it — the frames keep arriving and the utterance still ends.
+  test "a line reaches the socket while the audio keeps flowing (LOG-4)" do
+    {id, _pid} = start_stt_call()
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:log, %{at: at}}}, 500
+    assert is_integer(at)
+    assert_receive {:voice, {:audio, frame}}, 1000
+    assert byte_size(frame) > 0
+    assert_receive {:voice, {:log, %{kind: "timing", text: text}}}, 2000
+    assert text =~ "to first audio"
+  end
+
+  # Every log line of one round trip, in the order the socket received them, up
+  # to the timing line that ends the utterance (LOG-1).
+  defp log_lines(acc \\ []) do
+    receive do
+      {:voice, {:log, %{kind: "timing"} = line}} ->
+        Enum.reverse([line | acc])
+
+      {:voice, {:log, line}} ->
+        log_lines([line | acc])
+
+      {:voice, _other} ->
+        log_lines(acc)
+    after
+      3_000 ->
+        flunk("no timing line arrived; the lines so far were #{inspect(Enum.reverse(acc))}")
+    end
+  end
+
+  defp index_of(texts, prefix) do
+    case Enum.find_index(texts, &String.starts_with?(&1, prefix)) do
+      nil -> flunk("no line starting #{inspect(prefix)} among #{inspect(texts)}")
+      index -> index
+    end
+  end
+
   # A call whose speech-to-text stage is the tests' fake rather than the
   # environment's (PROV-3): what it answers is in the settings.
   defp start_stt_call(settings \\ []) do

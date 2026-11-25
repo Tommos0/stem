@@ -103,6 +103,7 @@ introduces it.
 | [Latency budget](latency.md) | `LAT` | The numbers the audio path is held to: under ~800 ms to first audio, under ~150 ms to go quiet on barge-in, and a harness that fails the suite when they are missed |
 | [Turn taking](turn-taking.md) | `TURN` | Idle, listening, thinking, speaking; voice-activity detection, barge-in, and what an interrupted reply leaves in the transcript |
 | [Transport](transport.md) | `XPORT` | One WebSocket per call: binary PCM16 16 kHz mono both ways, JSON control frames, echo cancellation in the browser |
+| [Call log](call-log.md) | `LOG` | What a call says it did while it does it: every pipeline event as a line on the control channel, shown beside the transcript so a strange call can be read |
 | [Providers](providers.md) | `PROV` | STT, LLM and TTS as streaming, cancellable behaviours, so a vendor is configuration and never a dependency of the pipeline |
 | [Call sessions](session.md) | `SESS` | Calls supervised and registered by id, capped per user, gone when they crash rather than resurrected without a client |
 | [Tools and capabilities](tools.md) | `TOOL` | The agent's tools, scoped by a capability grant fixed at call start; deadlined, jailed, logged, and never approved mid-sentence |

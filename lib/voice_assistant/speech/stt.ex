@@ -17,7 +17,11 @@ defmodule VoiceAssistant.Speech.STT do
 
   alias VoiceAssistant.Speech.STT.Stream
 
-  @type event :: {:partial, String.t()} | {:final, String.t()} | {:error, term()}
+  @type event ::
+          {:partial, String.t()}
+          | {:final, String.t()}
+          | {:request, %{kind: :partial | :final, audio_ms: non_neg_integer()}}
+          | {:error, term()}
 
   @doc "The provider's defaults, under which the stage's settings are merged (PROV-6)."
   @callback defaults() :: keyword()

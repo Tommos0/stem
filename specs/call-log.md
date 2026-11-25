@@ -1,0 +1,72 @@
+# Call log
+
+Status: Draft
+
+A call is a state machine over an audio stream, and almost everything it decides
+is invisible while it decides it: an onset made by one frame's level, a stage
+opened, a request sent to a vendor, a hypothesis that came back empty. When a
+call behaves strangely — a transcript arrives that nobody said, a reply is cut
+off by a door — there is nothing on the page that says which step decided it,
+and a `Logger` line in the server's console is not something the person holding
+the microphone is looking at. So a call says what it does while it does it, on
+the control channel it already has, and the call page shows those lines as a
+running log beside the transcript. This is the instrument for the question the
+audio path keeps asking: what did the voice-activity detection actually hear,
+and what did it cost a vendor.
+
+## Requirements
+
+- **LOG-1** A call emits a log line for each of its pipeline events as it
+  happens, in the order they happen: state change, voice-activity onset and end,
+  stage open, stage request with the length of audio it carries, hypothesis,
+  stage close, barge-in, error, timing, and call end.
+- **LOG-2** A log line carries a monotonic time in milliseconds since the call
+  started, a kind, and a one-line text.
+- **LOG-3** The onset and end lines record the level of the frame that decided
+  them.
+- **LOG-4** A log line reaches the socket as a control message, and nothing on
+  the audio path waits on it (LAT-1, LAT-2).
+- **LOG-5** The call page shows the log in a pane of its own, one line per
+  event, newest last, scrolled to the newest line.
+- **LOG-6** The page keeps at most `:call_log_lines` lines and drops the oldest,
+  so a long call's page does not grow without bound.
+- **LOG-7** The transcript pane holds the transcript and nothing else: a log
+  line never arrives there.
+
+## Configuration
+
+- `:call_log_lines` — 500 (LOG-6), how many lines the page keeps.
+
+## Terms
+
+- **Log line** — one event of a call, as the page shows it.
+- **Level** — a frame's root-mean-square amplitude, from 0.0 for silence to 1.0
+  for full scale.
+
+## Stored data
+
+Nothing is stored: a log line lives in the page's memory for as long as the page
+does, and is never written to disk or to the call's transcript (CONV-6). No
+shape that outlives the process changes, so nothing needs migrating.
+
+## Out of scope
+
+- Persisting the log, or a history for a call that has ended.
+- Filtering, searching or a level of severity in the page.
+- Logging anything but a live call: nothing here is a server log, and the
+  harness and the other calls are not shown.
+
+## Tests
+
+- `test/voice_assistant/call_test.exs` (LOG-1, LOG-2, LOG-3, LOG-4) — a line per
+  event in the order the events happen, the monotonic time and the kind on each,
+  the level on the onset line, and outbound audio that still arrives while the
+  lines do.
+- `test/voice_assistant/speech/stt_test.exs` (LOG-1) — the stage's request is a
+  line carrying the audio it sends, and a stage that is closed has its close.
+- `test/voice_assistant_web/call_socket_test.exs` (LOG-2, LOG-4) — a line reaches
+  the client as a JSON text frame with its kind, its time and its text.
+- `test/voice_assistant_web/controllers/page_controller_test.exs` (LOG-5, LOG-7) —
+  the page carries a log pane of its own beside the transcript pane.
+- No test: LOG-6 — keeping the last `:call_log_lines` lines and scrolling to the
+  newest is the browser's, and nothing here runs a browser.

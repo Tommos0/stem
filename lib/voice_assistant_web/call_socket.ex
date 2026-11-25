@@ -89,6 +89,10 @@ defmodule VoiceAssistantWeb.CallSocket do
   defp encode({:interrupted, %{reason: reason}}), do: %{type: "interrupted", reason: reason}
   defp encode({:timing, first_audio_ms}), do: %{type: "timing", first_audio_ms: first_audio_ms}
   defp encode({:call_end, reason}), do: %{type: "call_end", reason: to_string(reason)}
+
+  defp encode({:log, %{at: at, kind: kind, text: text}}),
+    do: %{type: "log", at: at, kind: kind, text: text}
+
   defp encode({:error, reason}) when is_binary(reason), do: %{type: "error", error: reason}
   defp encode({:error, reason}), do: %{type: "error", error: inspect(reason)}
   defp encode(other), do: %{type: "event", event: inspect(other)}
