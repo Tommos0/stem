@@ -27,4 +27,49 @@ defmodule VoiceAssistant.AudioTest do
     assert length(frames) == 4
     assert Enum.map(frames, &byte_size/1) == [640, 640, 640, 320]
   end
+
+  # XPORT-3: the rate the transport writes is the rate everything reaching it is
+  # at, and a vendor's answer is brought there before the pipeline sees it.
+  test "a clip already at the transport's rate is left alone" do
+    pcm = TestAudio.tone(20)
+
+    assert Audio.to_transport(pcm, 16_000) == pcm
+    assert Audio.to_transport(<<>>, 24_000) == <<>>
+  end
+
+  # A speech vendor answers at 24 kHz: three of its samples to two of ours.
+  test "a 24 kHz clip comes back at 16 kHz, a second of it for a second of it" do
+    clip = tone(1_000, 24_000, 1_000)
+    pcm = Audio.to_transport(clip, 24_000)
+
+    assert byte_size(pcm) == 32_000
+    assert_in_delta Audio.rms(pcm), Audio.rms(clip), 0.03
+    # It is a resample and not a decimation: the tone is where it was, and not
+    # folded down into a buzz over the voice.
+    assert_in_delta crossings(pcm), 2_000, 4
+  end
+
+  test "a 48 kHz clip comes back at 16 kHz too, from the rate it is given" do
+    clip = tone(1_000, 48_000, 1_000)
+
+    assert byte_size(Audio.to_transport(clip, 48_000)) == 32_000
+  end
+
+  # A tone at whatever rate a vendor answered at, at whole scale.
+  defp tone(ms, rate, freq) do
+    count = div(rate * ms, 1000)
+
+    for n <- 0..(count - 1), into: <<>> do
+      <<round(9_000 * :math.sin(2 * :math.pi() * freq * n / rate))::signed-little-16>>
+    end
+  end
+
+  # How many times a clip crosses zero: a tone crosses it twice per cycle, so a
+  # 1 kHz tone crosses it 2 000 times a second.
+  defp crossings(pcm) do
+    pcm
+    |> then(fn pcm -> for <<sample::signed-little-16 <- pcm>>, do: sample end)
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.count(fn [a, b] -> a < 0 != b < 0 end)
+  end
 end

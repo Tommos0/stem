@@ -62,4 +62,4 @@ supervised process tree. What the stages must achieve is `specs/latency.md`
 - No test: PIPE-2 — the utterance does run as a supervised child of the call and barge-in terminates it, but nothing yet asserts the subtree shutdown as such: that is phase 5's cancellation test alongside LAT-2.
 - No test: PIPE-4, PIPE-9 — clause cutting and the model's request are not written yet; their tests arrive with the model.
 - No test: PIPE-5 — a generation is started on the final transcript, so nothing is started on a partial and abandoned when the final differs from it; starting one earlier is a latency decision of its own, and PROV-11 is what would make a partial safe to start on.
-- No test: PIPE-7 — the call survives a stage failure, but the assistant *saying* so is synthesis, which is not written yet.
+- `test/voice_assistant/call_test.exs` (PIPE-7) — a stage that failed ends the utterance and not the call: the failure reaches the socket as an error naming the stage, and the call is still listening and answers what comes after it. The assistant *speaking* the failure is not asserted: synthesis exists (PROV-5), but nothing hands an utterance a stage to say it with yet.

@@ -92,6 +92,8 @@ every stage fails on name resolution.
   PROV-2, PROV-5)
 - `lib/voice_assistant/speech/tts/openai.ex` — OpenAI's speech endpoint: the
   audio chunks of a clause (PROV-5, PROV-7, PROV-8, PROV-9, PROV-10)
+- `lib/voice_assistant/audio.ex` — the frames the transport writes, and the
+  resample that brings a vendor's answer to its rate (PROV-5)
 
 ## Tests
 
@@ -99,4 +101,7 @@ every stage fails on name resolution.
 - `test/voice_assistant/speech/stt_test.exs` (PROV-2, PROV-3, PROV-9, PROV-11) — a stage is opened, fed audio and sends hypotheses before the speech ends, and a final on close of speech; it asks its vendor on `:partial_interval_ms` and waits for an answer rather than asking again for each hypothesis it has emitted; a partial carries only what successive hypotheses agree on, so a vendor that revises an earlier word does not take back a transcript already read, while the final is that vendor's own transcription; closing it abandons the stream with no further events; a provider's failure or malformed hypothesis arrives as an event and never as a crash.
 - `test/voice_assistant/speech/stt/groq_test.exs` (PROV-7, PROV-8, PROV-9) — the request built against an in-process `Plug`: the WAV the audio is wrapped in, the model and the bearer key, and the transcript parsed out of the response; a missing key, an HTTP error and an unexpected payload each come back as an error.
 - `test/voice_assistant/call_test.exs` (PROV-3) — the call opens the configured stage and passes the hypotheses and the final it emits to the socket.
-- No test: PROV-4, PROV-5 — the model and synthesis behaviours are not written yet; their tests arrive with them.
+- No test: PROV-4 — the model behaviour is not written yet; its tests arrive with it.
+- `test/voice_assistant/speech/tts_test.exs` (PROV-2, PROV-5, PROV-9) — a stage is opened, given clauses and read as the audio for them arrives, framed as the transport writes (XPORT-2); two clauses are spoken in the order they were given, one request at a time; closing ends the stream once what was given is spoken; stopping abandons the clause in flight, so the vendor is asked for nothing more; a provider that fails, raises or never answers arrives as an event and never as a crash.
+- `test/voice_assistant/speech/tts/groq_test.exs` (PROV-5, PROV-7, PROV-8, PROV-9) — the request built against an in-process `Plug`: the model, the voice, the clause and the bearer key it posts, and the audio parsed back out of a WAV answer — at the rate that answer's own header names, and from its `data` chunk rather than from the chunk after `fmt `, the RIFF and data lengths being the `0xFFFFFFFF` a streaming encoder writes; a missing key, an HTTP error, an answer that is not audio and a WAV that is not PCM16 mono each come back as an error.
+- `test/voice_assistant/audio_test.exs` (PROV-5) — a vendor's 24 kHz or 48 kHz clip comes back at the transport's 16 kHz, a second of it for a second of it and with the tone where it was, rather than folded down into the speech band.

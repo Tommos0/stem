@@ -16,7 +16,10 @@ defmodule VoiceAssistant.Providers do
 
   # The vendor a stage uses when configuration names none (PROV-6). Its model
   # and URL are that provider's own defaults.
-  @builtin %{stt: VoiceAssistant.Speech.STT.Groq}
+  @builtin %{
+    stt: VoiceAssistant.Speech.STT.Groq,
+    tts: VoiceAssistant.Speech.TTS.Groq
+  }
 
   @doc "A stage's provider module (PROV-1, PROV-6)."
   @spec provider(atom()) :: module()

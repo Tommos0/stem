@@ -35,6 +35,14 @@ config :voice_assistant, :stt,
   provider: VoiceAssistant.Speech.STT.Groq,
   api_key: System.get_env("GROQ_API_KEY")
 
+# Synthesis is configured the same way, with the voice it speaks in: which
+# vendor, which model and which voice a stage uses is configuration (PROV-6).
+config :voice_assistant, :tts,
+  provider: VoiceAssistant.Speech.TTS.Groq,
+  model: "canopylabs/orpheus-v1-english",
+  voice: "autumn",
+  api_key: System.get_env("GROQ_API_KEY")
+
 # A stage's request goes through the proxy the environment names, when it names
 # one (PROV-10): Req and Finch do not read those variables themselves, so
 # without this a network behind a proxy fails every stage on name resolution.
