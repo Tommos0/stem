@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="1580" viewBox="0 0 1760 1580">
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#334155"/></marker><marker id="headred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b91c1c"/></marker></defs>
+<rect width="1760" height="1580" fill="#ffffff"/>
+<text x="45" y="46" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="30" fill="#0f172a" text-anchor="start" font-weight="bold">stem — van stem tot stem: de audio-pipeline van één gesprek</text>
+<text x="45" y="74" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#475569" text-anchor="start" font-weight="normal">specs/pipeline.md · turn-taking.md · latency.md · transport.md  —  fase 1–3 gebouwd (echte VAD + spraak naar tekst); fase 4 (model + stem) is gestippeld</text>
+<text x="45" y="120" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="22" fill="#0f172a" text-anchor="start" font-weight="bold">1 · De keten — elke stage begint vóór zijn invoer klaar is (PIPE-3)</text>
+<text x="45" y="147" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#475569" text-anchor="start" font-weight="normal">geen opname die opgestuurd wordt en waarop gewacht wordt: dat haalt LAT-1 (≤ 800 ms) nooit</text>
+<rect x="45" y="180" width="235" height="122" rx="12" fill="#e0f2fe" stroke="#0284c7" stroke-width="2"/>
+<text x="59" y="207" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13.5" fill="#0f172a" text-anchor="start" font-weight="bold">1 · Browser — microfoon</text>
+<text x="59" y="232" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">AudioWorklet, 16 kHz mono</text>
+<text x="59" y="250" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">20 ms frames</text>
+<text x="59" y="268" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">echo-onderdrukking (browser)</text>
+<text x="59" y="286" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">XPORT-2, XPORT-7</text>
+<line x1="285" y1="241.0" x2="320" y2="241.0" stroke="#334155" stroke-width="2" marker-end="url(#head)"/>
+<rect x="324" y="180" width="235" height="122" rx="12" fill="#e0f2fe" stroke="#0284c7" stroke-width="2"/>
+<text x="338" y="207" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13.5" fill="#0f172a" text-anchor="start" font-weight="bold">2 · WebSocket</text>
+<text x="338" y="232" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">één per gesprek</text>
+<text x="338" y="250" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">binair frame = audio</text>
+<text x="338" y="268" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">JSON = status, transcript, log</text>
+<text x="338" y="286" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">XPORT-1, XPORT-4</text>
+<line x1="564" y1="241.0" x2="599" y2="241.0" stroke="#334155" stroke-width="2" marker-end="url(#head)"/>
+<rect x="603" y="180" width="235" height="122" rx="12" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+<text x="617" y="207" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13.5" fill="#0f172a" text-anchor="start" font-weight="bold">3 · VAD — poortwachter</text>
+<text x="617" y="232" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">RMS per 20 ms frame</text>
+<text x="617" y="250" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">2 drempels (hysterese)</text>
+<text x="617" y="268" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">bepaalt begin en einde</text>
+<text x="617" y="286" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">TURN-3, TURN-10/11</text>
+<line x1="843" y1="241.0" x2="878" y2="241.0" stroke="#334155" stroke-width="2" marker-end="url(#head)"/>
+<rect x="882" y="180" width="235" height="122" rx="12" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
+<text x="896" y="207" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13.5" fill="#0f172a" text-anchor="start" font-weight="bold">4 · STT — Groq/Whisper</text>
+<text x="896" y="232" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">partiëel tijdens het praten</text>
+<text x="896" y="250" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">finaal bij einde spraak</text>
+<text x="896" y="268" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">PIPE-3, PROV-3</text>
+<line x1="1122" y1="241.0" x2="1157" y2="241.0" stroke="#334155" stroke-width="2" marker-end="url(#head)"/>
+<rect x="1161" y="180" width="235" height="122" rx="12" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2" stroke-dasharray="9 6"/>
+<text x="1175" y="207" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13.5" fill="#0f172a" text-anchor="start" font-weight="bold">5 · LLM (het model)</text>
+<text x="1175" y="232" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">tekst-deltas + tool-calls</text>
+<text x="1175" y="250" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">FASE 4 — nog niet gebouwd</text>
+<text x="1175" y="268" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">PIPE-3</text>
+<line x1="1401" y1="241.0" x2="1436" y2="241.0" stroke="#334155" stroke-width="2" marker-end="url(#head)"/>
+<rect x="1440" y="180" width="235" height="122" rx="12" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2" stroke-dasharray="9 6"/>
+<text x="1454" y="207" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13.5" fill="#0f172a" text-anchor="start" font-weight="bold">6 · Clausule → TTS</text>
+<text x="1454" y="232" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">knippen op zins-/kommagrens</text>
+<text x="1454" y="250" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">per clausule synthese</text>
+<text x="1454" y="268" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="11.5" fill="#475569" text-anchor="start" font-weight="normal">FASE 4 — PIPE-4</text>
+<line x1="1650" y1="302" x2="1650" y2="345" stroke="#334155" stroke-width="2"/>
+<line x1="1650" y1="345" x2="150" y2="345" stroke="#334155" stroke-width="2"/>
+<line x1="150" y1="345" x2="150" y2="306" stroke="#334155" stroke-width="2" marker-end="url(#head)"/>
+<text x="800" y="336" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#475569" text-anchor="middle" font-weight="normal">audioframes terug — de browser speelt ze af; de client laat frames vallen zodra de status geen ‘speaking’ meer is</text>
+<text x="800" y="366" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#475569" text-anchor="middle" font-weight="normal">LAT-1: ≤ 800 ms van het gedetecteerde einde van de spraak tot het eerste audioframe</text>
+<text x="45" y="410" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="22" fill="#0f172a" text-anchor="start" font-weight="bold">2 · De vier toestanden van een gesprek (TURN-1) — elke overgang gaat naar de pagina én het transcript (TURN-2)</text>
+<text x="45" y="437" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#475569" text-anchor="start" font-weight="normal">de status is de enige plek waar je moet kijken als iets ‘soms’ werkt (docs/agents/voice.md)</text>
+<rect x="60" y="470" width="300" height="62" rx="31" fill="#f8fafc" stroke="#94a3b8" stroke-width="2"/>
+<text x="210.0" y="497" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="18" fill="#0f172a" text-anchor="middle" font-weight="bold">idle</text>
+<text x="210.0" y="518" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle" font-weight="normal">wacht op spraak</text>
+<rect x="510" y="470" width="300" height="62" rx="31" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
+<text x="660.0" y="497" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="18" fill="#0f172a" text-anchor="middle" font-weight="bold">listening</text>
+<text x="660.0" y="518" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle" font-weight="normal">jij praat — STT krijgt audio</text>
+<rect x="960" y="470" width="300" height="62" rx="31" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+<text x="1110.0" y="497" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="18" fill="#0f172a" text-anchor="middle" font-weight="bold">thinking</text>
+<text x="1110.0" y="518" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle" font-weight="normal">uiting loopt — wacht op audio</text>
+<rect x="1410" y="470" width="300" height="62" rx="31" fill="#e0f2fe" stroke="#0284c7" stroke-width="2"/>
+<text x="1560.0" y="497" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="18" fill="#0f172a" text-anchor="middle" font-weight="bold">speaking</text>
+<text x="1560.0" y="518" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle" font-weight="normal">onze audio klinkt</text>
+<line x1="365" y1="501.0" x2="504" y2="501.0" stroke="#334155" stroke-width="2" marker-end="url(#head)"/>
+<text x="434.5" y="491.0" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#475569" text-anchor="middle" font-weight="normal">spraak begint</text>
+<line x1="815" y1="501.0" x2="954" y2="501.0" stroke="#334155" stroke-width="2" marker-end="url(#head)"/>
+<text x="884.5" y="491.0" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#475569" text-anchor="middle" font-weight="normal">einde spraak</text>
+<line x1="1265" y1="501.0" x2="1404" y2="501.0" stroke="#334155" stroke-width="2" marker-end="url(#head)"/>
+<text x="1334.5" y="491.0" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#475569" text-anchor="middle" font-weight="normal">eerste audio</text>
+<text x="60" y="560" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#475569" text-anchor="start" font-weight="normal">de drie pijlen: TURN-10 (onset bevestigd) · TURN-3 (800 ms stilte) · PIPE-8/LAT-1 (eerste audioframe)</text>
+<line x1="1560.0" y1="536" x2="1560.0" y2="690" stroke="#b91c1c" stroke-width="2"/>
+<line x1="1110.0" y1="536" x2="1110.0" y2="690" stroke="#b91c1c" stroke-width="2"/>
+<line x1="1560.0" y1="690" x2="660.0" y2="690" stroke="#b91c1c" stroke-width="2"/>
+<path d="M 660.0 690 L 660.0 538" fill="none" stroke="#b91c1c" stroke-width="2" marker-end="url(#headred)"/>
+<text x="1574.0" y="682" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#b91c1c" text-anchor="start" font-weight="normal">speaking</text>
+<text x="1124.0" y="682" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#b91c1c" text-anchor="start" font-weight="normal">thinking</text>
+<text x="60" y="726" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#b91c1c" text-anchor="start" font-weight="normal">barge-in (rood): praten terwijl de assistent praat of denkt stopt de uiting — uitgaande audio stil ≤ 150 ms (TURN-4, TURN-5, LAT-2), en een half uitgesproken antwoord blijft als ‘onderbroken’ in het transcript staan (TURN-6)</text>
+<text x="45" y="790" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="22" fill="#0f172a" text-anchor="start" font-weight="bold">3 · De VAD-poortwachter — wanneer is het spraak? (TURN-3, TURN-10, TURN-11)</text>
+<text x="45" y="817" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#475569" text-anchor="start" font-weight="normal">elke 20 ms één niveau (RMS); twee drempels, want met één drempel knipt elke ademteug een zin in stukken</text>
+<rect x="1108.0" y="990.0" width="440.0" height="150.0" fill="#f1f5f9"/>
+<line x1="140" y1="1083.75" x2="1548.0" y2="1083.75" stroke="#d97706" stroke-width="1.5" stroke-dasharray="7 5"/>
+<line x1="140" y1="1115.0" x2="1548.0" y2="1115.0" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="1560.0" y="1079.75" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#d97706" text-anchor="start" font-weight="normal">hoge drempel 0.045</text>
+<text x="1560.0" y="1130.0" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#475569" text-anchor="start" font-weight="normal">lage drempel 0.02</text>
+<polyline points="140,1134 146,1133 151,1132 156,1134 162,1134 168,1133 173,1135 178,1134 184,1133 190,1132 195,1136 200,1135 206,1136 212,1132 217,1133 222,1136 228,1131 234,1131 239,1133 244,1133 250,1135 256,1136 261,1134 266,1136 272,1135 278,1135 283,1136 288,1134 294,1134 300,1132 305,1134 310,1133 316,1134 322,1133 327,1134 332,1135 338,1131 344,1131 349,1132 354,1133 360,1133 366,1131 371,1128 376,1127 382,1119 388,1119 393,1113 398,1114 404,1107 410,1105 415,1109 420,1105 426,1097 432,1098 437,1091 442,1093 448,1093 454,1086 459,1082 464,1083 470,1082 476,1078 481,1070 486,1069 492,1055 498,1059 503,1066 509,1061 514,1048 520,1048 525,1039 530,1036 536,1034 542,1025 547,1029 552,1021 558,1025 564,1022 569,1025 574,1025 580,1020 586,1025 591,1033 596,1032 602,1043 608,1047 613,1048 618,1055 624,1066 630,1052 635,1054 640,1048 646,1037 652,1037 657,1033 662,1032 668,1029 674,1022 679,1024 684,1020 690,1023 696,1023 701,1020 706,1028 712,1031 718,1032 723,1044 728,1049 734,1047 740,1054 745,1065 750,1059 756,1048 762,1041 767,1043 772,1031 778,1027 784,1027 789,1026 794,1027 800,1026 806,1017 811,1024 816,1021 822,1028 828,1025 833,1031 838,1038 844,1044 850,1043 855,1055 861,1060 866,1062 872,1053 877,1049 883,1047 888,1036 894,1038 899,1036 905,1030 910,1025 916,1027 921,1025 927,1023 932,1021 938,1027 943,1027 949,1024 954,1027 960,1034 965,1039 971,1045 976,1055 982,1062 987,1067 993,1052 998,1049 1004,1040 1009,1045 1015,1034 1020,1031 1026,1025 1031,1027 1036,1018 1042,1026 1048,1021 1053,1019 1058,1019 1064,1023 1070,1026 1075,1029 1080,1032 1086,1042 1092,1044 1097,1047 1102,1053 1108,1026 1114,1037 1119,1048 1124,1058 1130,1067 1136,1076 1141,1085 1146,1093 1152,1101 1158,1109 1163,1116 1168,1123 1174,1129 1180,1135 1185,1134 1190,1132 1196,1132 1202,1133 1207,1133 1212,1134 1218,1133 1224,1133 1229,1136 1234,1133 1240,1131 1246,1132 1251,1133 1256,1134 1262,1133 1268,1133 1273,1134 1278,1132 1284,1136 1290,1132 1295,1136 1300,1133 1306,1134 1312,1135 1317,1133 1322,1134 1328,1133 1334,1132 1339,1135 1344,1136 1350,1135 1356,1133 1361,1135 1366,1135 1372,1132 1378,1133 1383,1134 1388,1132 1394,1135 1400,1133 1405,1135 1410,1134 1416,1132 1422,1132 1427,1132 1432,1134 1438,1133 1444,1135 1449,1136 1454,1134 1460,1132 1466,1132 1471,1133 1476,1131 1482,1135 1488,1135 1493,1134 1498,1135 1504,1135 1510,1134 1515,1133 1520,1134 1526,1135 1532,1132 1537,1131 1542,1134 1548,1136" fill="none" stroke="#0f172a" stroke-width="1.8"/>
+<line x1="140" y1="1140" x2="1548.0" y2="1140" stroke="#cbd5e1" stroke-width="1.5"/>
+<line x1="558.0" y1="990.0" x2="558.0" y2="1140" stroke="#16a34a" stroke-width="1.5" stroke-dasharray="7 5"/>
+<line x1="1548.0" y1="990.0" x2="1548.0" y2="1140" stroke="#b91c1c" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="558.0" y="982.0" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#16a34a" text-anchor="middle" font-weight="normal">hier bevestigd → listening</text>
+<text x="1548.0" y="982.0" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#b91c1c" text-anchor="middle" font-weight="normal">einde spraak → thinking</text>
+<line x1="393.0" y1="944.0" x2="558.0" y2="944.0" stroke="#475569" stroke-width="1.5"/>
+<line x1="393.0" y1="944.0" x2="393.0" y2="952.0" stroke="#475569" stroke-width="1.5"/>
+<line x1="558.0" y1="944.0" x2="558.0" y2="952.0" stroke="#475569" stroke-width="1.5"/>
+<text x="475.5" y="937.0" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle" font-weight="normal">pre-roll 300 ms — wordt de eerste audio van de uiting (TURN-10)</text>
+<line x1="393.0" y1="912.0" x2="701.0" y2="912.0" stroke="#475569" stroke-width="1.5"/>
+<line x1="393.0" y1="912.0" x2="393.0" y2="920.0" stroke="#475569" stroke-width="1.5"/>
+<line x1="701.0" y1="912.0" x2="701.0" y2="920.0" stroke="#475569" stroke-width="1.5"/>
+<text x="547.0" y="905.0" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle" font-weight="normal">1120 ms boven de hoge drempel ≥ min_utterance_ms 240 ms → niet weggooien (TURN-11)</text>
+<text x="280" y="1172" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#475569" text-anchor="middle" font-weight="normal">stilte / ruis</text>
+<text x="739.5" y="1172" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#475569" text-anchor="middle" font-weight="normal">spraak boven de hoge drempel</text>
+<text x="1328.0" y="1172" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#475569" text-anchor="middle" font-weight="normal">800 ms onder de lage drempel → einde spraak (TURN-3)</text>
+<text x="45" y="1250" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="22" fill="#0f172a" text-anchor="start" font-weight="bold">4 · Afbreken is structuur, geen vlaggetje (PIPE-2, PIPE-6) — barge-in stopt alles in één keer (LAT-2 ≤ 150 ms)</text>
+<text x="45" y="1277" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#475569" text-anchor="start" font-weight="normal">de uiting is een opgesuperviseerd kindproces van het gesprek: stoppen = de subboom beëindigen</text>
+<rect x="140" y="1300" width="340" height="128" rx="12" fill="#f8fafc" stroke="#0284c7" stroke-width="2"/>
+<text x="160" y="1330" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="17" fill="#0f172a" text-anchor="start" font-weight="bold">VoiceAssistant.Call</text>
+<text x="160" y="1354" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#475569" text-anchor="start" font-weight="normal">één proces per gesprek (PIPE-1)</text>
+<text x="160" y="1373" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#475569" text-anchor="start" font-weight="normal">socket · VAD · status · log</text>
+<text x="160" y="1392" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#475569" text-anchor="start" font-weight="normal">houdt de uiting in de hand</text>
+<text x="160" y="1411" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12.5" fill="#475569" text-anchor="start" font-weight="normal">lib/voice_assistant/call.ex</text>
+<rect x="620" y="1300" width="1090" height="128" rx="12" fill="#ffffff" stroke="#94a3b8" stroke-width="2" stroke-dasharray="9 6"/>
+<text x="640" y="1324" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#475569" text-anchor="start" font-weight="normal">DynamicSupervisor van de uiting — kinderen die in één keer stoppen</text>
+<rect x="645" y="1336" width="335" height="78" rx="12" fill="#f8fafc" stroke="#475569" stroke-width="2"/>
+<text x="659" y="1360" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#0f172a" text-anchor="start" font-weight="bold">Utterance</text>
+<text x="659" y="1380" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#475569" text-anchor="start" font-weight="normal">pace&#x27;t de audio uit</text>
+<text x="659" y="1397" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#475569" text-anchor="start" font-weight="normal">(20 ms per frame)</text>
+<rect x="1000" y="1336" width="335" height="78" rx="12" fill="#f8fafc" stroke="#475569" stroke-width="2"/>
+<text x="1014" y="1360" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#0f172a" text-anchor="start" font-weight="bold">STT-stage</text>
+<text x="1014" y="1380" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#475569" text-anchor="start" font-weight="normal">één per uiting;</text>
+<text x="1014" y="1397" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#475569" text-anchor="start" font-weight="normal">partiëel + finaal (PIPE-6)</text>
+<rect x="1355" y="1336" width="335" height="78" rx="12" fill="#f8fafc" stroke="#475569" stroke-width="2"/>
+<text x="1369" y="1360" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="14" fill="#0f172a" text-anchor="start" font-weight="bold">LLM- en TTS-stage</text>
+<text x="1369" y="1380" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#475569" text-anchor="start" font-weight="normal">fase 4;</text>
+<text x="1369" y="1397" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#475569" text-anchor="start" font-weight="normal">clausule voor clausule</text>
+<line x1="486" y1="1364" x2="614" y2="1364" stroke="#334155" stroke-width="2" marker-end="url(#head)"/>
+<text x="550" y="1354" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#475569" text-anchor="middle" font-weight="normal">start</text>
+<line x1="614" y1="1420" x2="486" y2="1420" stroke="#b91c1c" stroke-width="2" marker-end="url(#head)"/>
+<text x="550" y="1442" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#b91c1c" text-anchor="middle" font-weight="normal">terminate_child</text>
+<text x="550" y="1456" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="12" fill="#b91c1c" text-anchor="middle" font-weight="normal">bij barge-in</text>
+<text x="620" y="1470" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13.5" fill="#b91c1c" text-anchor="start" font-weight="normal">barge-in = terminate_child op de uiting: de subboom stopt als geheel, de uitgaande audio is stil binnen 150 ms (LAT-2, TURN-4, TURN-5)</text>
+<text x="620" y="1494" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#475569" text-anchor="start" font-weight="normal">geen :cancel-bericht dat elke stage tussen chunks moet controleren — dat is precies hoe je 400 ms later nog hoort praten (docs/agents/voice.md)</text>
+<text x="620" y="1518" font-family="DejaVu Sans, Helvetica, sans-serif" font-size="13" fill="#475569" text-anchor="start" font-weight="normal">PIPE-6: een geannuleerde stage sluit zijn stream naar de leverancier in plaats van hem open te laten (anders betaal je de rest)</text>
+</svg>

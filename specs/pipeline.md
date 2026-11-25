@@ -10,7 +10,7 @@ are all chosen for one thing, that a stage can start before its input is
 finished: partial hypotheses, token deltas, clause-by-clause synthesis, and a
 cancellation that reaches every stage at once because each utterance is its own
 supervised process tree. What the stages must achieve is `specs/latency.md`
-(LAT); how the user drives them is `specs/turn-taking.md` (TURN).
+(LAT); how the user drives them is `specs/turn-taking.md` (TURN). The whole chain in one picture, with the requirement IDs on it: [`docs/pipeline.png`](../docs/pipeline.png).
 
 ## Requirements
 
