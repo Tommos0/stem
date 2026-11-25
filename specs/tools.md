@@ -52,7 +52,18 @@ run in a jail below the server's own priority, as Elia's do.
 - Tools that act after the call has ended (scheduled jobs, reminders delivered
   later).
 
+## Implementation
+
+- `lib/voice_assistant/tools.ex` — the tools a call offers and the grant that
+  decides which (TOOL-1, TOOL-2, TOOL-3)
+- `lib/voice_assistant/tools/clock.ex` — the first tool: it reads the time and
+  touches nothing outside the process (TOOL-1)
+- `lib/voice_assistant/pipeline.ex` — the tool loop, its deadline, and what the
+  model is told when one expires or when a result is too long (TOOL-5, TOOL-8)
+
 ## Tests
 
-- No test: TOOL-1 to TOOL-8 — no code yet; the first tool and its capability
-  grant are phase 4, and the jail is phase 8 (`specs/plans/build-order.md`).
+- No test: TOOL-1, TOOL-2, TOOL-3, TOOL-5, TOOL-8 — the first tool and the grant that decides which tools are offered are not written yet; their tests arrive with the tool loop.
+- No test: TOOL-4 — that there is no per-call approval is an absence: there is no approval step to assert, and the grant that replaces it is what TOOL-1 to TOOL-3 will cover.
+- No test: TOOL-6 — the jail and the lower priority for a tool that touches the operating system are phase 8 (`specs/plans/build-order.md`), and the first tool touches nothing.
+- No test: TOOL-7 — writing a tool call and its result to the call's transcript is the transcript, which is phase 7 (`specs/conversation.md`, CONV-2).

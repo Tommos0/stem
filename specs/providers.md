@@ -83,6 +83,15 @@ every stage fails on name resolution.
   (PROV-2, PROV-3, PROV-6, PROV-9, PROV-11)
 - `lib/voice_assistant/speech/stt/groq.ex` — Groq's transcription API (PROV-7,
   PROV-8, PROV-9)
+- `lib/voice_assistant/chat/llm.ex` — the model's streaming behaviour (PROV-1,
+  PROV-2, PROV-4)
+- `lib/voice_assistant/chat/llm/openrouter.ex` — OpenRouter's chat completions:
+  text deltas, tool calls and the stop reason (PROV-4, PROV-7, PROV-8, PROV-9,
+  PROV-10)
+- `lib/voice_assistant/speech/tts.ex` — synthesis's streaming behaviour (PROV-1,
+  PROV-2, PROV-5)
+- `lib/voice_assistant/speech/tts/openai.ex` — OpenAI's speech endpoint: the
+  audio chunks of a clause (PROV-5, PROV-7, PROV-8, PROV-9, PROV-10)
 
 ## Tests
 
@@ -90,4 +99,4 @@ every stage fails on name resolution.
 - `test/voice_assistant/speech/stt_test.exs` (PROV-2, PROV-3, PROV-9, PROV-11) — a stage is opened, fed audio and sends hypotheses before the speech ends, and a final on close of speech; it asks its vendor on `:partial_interval_ms` and waits for an answer rather than asking again for each hypothesis it has emitted; a partial carries only what successive hypotheses agree on, so a vendor that revises an earlier word does not take back a transcript already read, while the final is that vendor's own transcription; closing it abandons the stream with no further events; a provider's failure or malformed hypothesis arrives as an event and never as a crash.
 - `test/voice_assistant/speech/stt/groq_test.exs` (PROV-7, PROV-8, PROV-9) — the request built against an in-process `Plug`: the WAV the audio is wrapped in, the model and the bearer key, and the transcript parsed out of the response; a missing key, an HTTP error and an unexpected payload each come back as an error.
 - `test/voice_assistant/call_test.exs` (PROV-3) — the call opens the configured stage and passes the hypotheses and the final it emits to the socket.
-- No test: PROV-4, PROV-5 — the model's deltas and synthesis's audio are both phase 4 (`specs/plans/build-order.md`).
+- No test: PROV-4, PROV-5 — the model and synthesis behaviours are not written yet; their tests arrive with them.

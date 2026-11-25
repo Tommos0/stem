@@ -34,6 +34,9 @@ supervised process tree. What the stages must achieve is `specs/latency.md`
   says the stage failed, and the call returns to listening.
 - **PIPE-8** Each stage stamps a start and an end for every utterance, and the
   call writes those stamps to its transcript.
+- **PIPE-9** A turn's model request carries the utterance's final transcript
+  and, as the turn goes on, the results of the tools the model asked for; it
+  carries no partial hypothesis.
 
 ## Terms
 
@@ -57,5 +60,6 @@ supervised process tree. What the stages must achieve is `specs/latency.md`
 
 - `test/voice_assistant/call_test.exs` (PIPE-1, PIPE-3, PIPE-6, PIPE-8) — the call process owns the call and the events it sends, the utterance streams its audio back as it produces it, a hypothesis reaches the socket while the user is still speaking, the utterance's time to first audio is stamped from the end of speech, a barge-in closes the speech-to-text stage so that the interrupted utterance emits no final, and a stage that failed is stopped rather than left asking its vendor for the rest of the call.
 - No test: PIPE-2 — the utterance does run as a supervised child of the call and barge-in terminates it, but nothing yet asserts the subtree shutdown as such: that is phase 5's cancellation test alongside LAT-2.
-- No test: PIPE-4, PIPE-5 — clause cutting and abandoning a generation started from a partial wait for the model (phase 4, `specs/plans/build-order.md`).
-- No test: PIPE-7 — the call survives a stage failure, but the assistant *saying* so is synthesis, which arrives in phase 4 (`specs/plans/build-order.md`).
+- No test: PIPE-4, PIPE-9 — clause cutting and the model's request are not written yet; their tests arrive with the model.
+- No test: PIPE-5 — a generation is started on the final transcript, so nothing is started on a partial and abandoned when the final differs from it; starting one earlier is a latency decision of its own, and PROV-11 is what would make a partial safe to start on.
+- No test: PIPE-7 — the call survives a stage failure, but the assistant *saying* so is synthesis, which is not written yet.

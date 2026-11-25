@@ -19,8 +19,10 @@ and what did it cost a vendor.
 - **LOG-1** A call emits a log line for each of its pipeline events as it
   happens, in the order they happen: state change, voice-activity onset and end,
   stage open, stage request with the length of audio it carries, hypothesis,
-  stage close, an utterance dropped for being too short (`specs/turn-taking.md`,
-  TURN-11), barge-in, error, timing, and call end.
+  reply delta, clause cut, tool call, tool result, a clause synthesized with the
+  length of audio it produced, stage close, an utterance dropped for being too
+  short (`specs/turn-taking.md`, TURN-11), barge-in, error, timing, and call
+  end.
 - **LOG-2** A log line carries a monotonic time in milliseconds since the call
   started, a kind, and a one-line text.
 - **LOG-3** The onset and end lines record the level of the frame that decided
@@ -31,8 +33,9 @@ and what did it cost a vendor.
   event, newest last, scrolled to the newest line.
 - **LOG-6** The page keeps at most `:call_log_lines` lines and drops the oldest,
   so a long call's page does not grow without bound.
-- **LOG-7** The transcript pane holds the transcript and nothing else: a log
-  line never arrives there.
+- **LOG-7** The transcript pane holds the conversation and nothing else — the
+  user's transcript and the assistant's reply — and a log line never arrives
+  there.
 
 ## Configuration
 

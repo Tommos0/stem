@@ -54,5 +54,11 @@ raise them deliberately, with the spec updated in the same change:
 
 ## Tests
 
-- No test: LAT-1 to LAT-8 — no code yet; the harness that measures them is
-  phase 6 (`specs/plans/build-order.md`).
+- No test: LAT-3, LAT-4 — the silence between two clauses and the per-stage
+  budget violation are not written yet; both arrive with the model and
+  synthesis.
+- No test: LAT-1, LAT-2, LAT-5 to LAT-8 — the harness that measures the first
+  audio and the barge-in silence through the whole pipeline and fails the suite
+  is phase 6, with barge-in itself in phase 5; LAT-5's filler needs a tool slow
+  enough to need one, and the first tool touches nothing and answers at once
+  (`specs/plans/build-order.md`).

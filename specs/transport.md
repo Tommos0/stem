@@ -21,8 +21,10 @@ someone forgot to set.
 - **XPORT-2** Inbound audio is binary frames of PCM 16-bit little-endian mono at
   16 kHz, each at most 100 ms of audio.
 - **XPORT-3** Outbound audio is binary frames in the same format.
-- **XPORT-4** Control messages are JSON text frames: state, partial transcript,
-  final transcript, reply text, tool event, error and a call log line
+- **XPORT-4** Control messages are JSON text frames: a `start` naming the call
+  and, on a lab page, the vendor and model chosen for each stage it runs
+  (`specs/lab.md`, LAB-7); and outbound, state, partial transcript, final
+  transcript, reply text, tool event, error and a call log line
   (`specs/call-log.md`, LOG-2).
 - **XPORT-5** A frame addressed to a call other than the socket's own is refused
   and the socket is closed.
