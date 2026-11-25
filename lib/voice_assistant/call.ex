@@ -151,9 +151,13 @@ defmodule VoiceAssistant.Call do
     {:noreply, log(state, "stt", "#{kind} request, #{ms} ms of audio")}
   end
 
+  # A stage that failed is stopped rather than merely forgotten: left running
+  # it would go on asking its vendor about the utterance for the rest of the
+  # call, invisibly, which is how one failure becomes a rate limit (PROV-7,
+  # PROV-9, PIPE-6).
   def handle_info({tag, {:error, reason}}, %{stt_tag: tag} = state) do
     notify(state, {:error, reason})
-    {:noreply, log(%{state | stt: nil, stt_tag: nil}, "error", inspect(reason))}
+    {:noreply, state |> stop_stage() |> log("error", inspect(reason))}
   end
 
   def handle_info(_other, state), do: {:noreply, state}

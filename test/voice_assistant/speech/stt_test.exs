@@ -138,6 +138,42 @@ defmodule VoiceAssistant.Speech.STTTest do
     assert_receive {^tag, {:final, _text}}, 500
   end
 
+  # PROV-2, PROV-3: the stage asks its vendor about the audio so far on the
+  # interval, and it waits for an answer rather than piling a request on one in
+  # flight. A stage that armed a timer wherever a hypothesis moved kept two
+  # paces: against a vendor taking 200 ms to answer it asked every 501 ms
+  # instead of every 702, and in a call — where a barge-in opens a stage while
+  # the old one is still answering — as little as 89 ms apart, which is how a
+  # few seconds of speech becomes a rate limit.
+  test "the vendor is asked on the interval, not for every hypothesis (PROV-2, PROV-3)",
+       %{tag: tag} do
+    settings =
+      settings(
+        partial_interval_ms: 500,
+        min_audio_ms: 20,
+        timeout_ms: 5_000,
+        # Every hypothesis differs, as a real vendor's do.
+        reply: fn _, _ ->
+          Process.sleep(200)
+          {:ok, "hypothesis #{System.unique_integer([:positive])}"}
+        end
+      )
+
+    stream = open(tag, settings)
+    STT.push(stream, TestAudio.tone(1_000))
+
+    times = request_times(tag, 3_000)
+    STT.stop(stream)
+
+    gaps = times |> Enum.chunk_every(2, 1, :discard) |> Enum.map(fn [a, b] -> b - a end)
+
+    assert length(gaps) >= 3, "expected a few requests, not #{inspect(times)}"
+
+    assert Enum.min(gaps) >= 600,
+           "the vendor was asked #{Enum.min(gaps)} ms after the request before it: " <>
+             "500 ms of interval and a 200 ms answer is 700"
+  end
+
   defp settings(extra \\ []), do: Keyword.merge(FakeSTT.defaults(), extra)
 
   # A stage the tests opened themselves, closed with the test: shortened to the
@@ -146,5 +182,25 @@ defmodule VoiceAssistant.Speech.STTTest do
     {:ok, stream} = STT.open(FakeSTT, self(), tag, settings)
     on_exit(fn -> STT.stop(stream) end)
     stream
+  end
+
+  # When the stage asked its vendor, in a window of `ms`, collected rather than
+  # waited for: pacing is a property of a stretch of time, not of one event.
+  defp request_times(tag, ms),
+    do: collect(tag, System.monotonic_time(:millisecond) + ms, [])
+
+  defp collect(tag, deadline, times) do
+    left = deadline - System.monotonic_time(:millisecond)
+
+    if left <= 0 do
+      Enum.reverse(times)
+    else
+      receive do
+        {^tag, {:request, _}} ->
+          collect(tag, deadline, [System.monotonic_time(:millisecond) | times])
+      after
+        left -> Enum.reverse(times)
+      end
+    end
   end
 end

@@ -60,6 +60,7 @@ defmodule VoiceAssistant.Speech.STT.Stream do
       settings: settings,
       audio: <<>>,
       request: nil,
+      tick: nil,
       closed?: false,
       partial: nil
     }
@@ -88,15 +89,23 @@ defmodule VoiceAssistant.Speech.STT.Stream do
 
   def handle_cast(:stop, state), do: {:stop, :normal, abandon(state)}
 
+  # The tick is the stream's own pace, and the stream holds one of them: the
+  # ref is cleared as it fires and `schedule/1` replaces a pending one instead
+  # of arming another. A timer armed wherever a hypothesis moved would drift
+  # into a second, faster pace, and the vendor would be asked more and more
+  # often as the utterance went on (PROV-3, PROV-6).
   @impl true
-  def handle_info(:tick, %{closed?: true} = state), do: {:noreply, state}
+  def handle_info(:tick, state) do
+    state = %{state | tick: nil}
 
-  # A request is still being answered: the next hypothesis waits for it rather
-  # than piling another request on top.
-  def handle_info(:tick, %{request: request} = state) when request != nil,
-    do: {:noreply, schedule(state)}
-
-  def handle_info(:tick, state), do: {:noreply, hypothesise(state)}
+    cond do
+      state.closed? -> {:noreply, state}
+      # A request is still being answered: the next hypothesis waits for it
+      # rather than piling another request on top.
+      state.request != nil -> {:noreply, schedule(state)}
+      true -> {:noreply, hypothesise(state)}
+    end
+  end
 
   def handle_info({:reply, ref, result}, %{request: %{ref: ref, kind: :partial}} = state) do
     state = clear_request(state)
@@ -149,11 +158,11 @@ defmodule VoiceAssistant.Speech.STT.Stream do
     end
   end
 
-  defp partial(%{partial: text} = state, text), do: schedule(state)
+  # A hypothesis that has not moved is not sent again — but the pace is the
+  # caller's, so neither branch arms a timer here (PROV-6).
+  defp partial(%{partial: text} = state, text), do: state
 
-  defp partial(state, text) do
-    state |> event({:partial, text}) |> Map.put(:partial, text) |> schedule()
-  end
+  defp partial(state, text), do: state |> event({:partial, text}) |> Map.put(:partial, text)
 
   defp event(state, event) do
     send(state.owner, {state.tag, event})
@@ -218,8 +227,19 @@ defmodule VoiceAssistant.Speech.STT.Stream do
   defp schedule(%{closed?: true} = state), do: state
 
   defp schedule(state) do
-    Process.send_after(self(), :tick, Keyword.get(state.settings, :partial_interval_ms, 500))
-    state
+    state = cancel_tick(state)
+
+    ref =
+      Process.send_after(self(), :tick, Keyword.get(state.settings, :partial_interval_ms, 500))
+
+    %{state | tick: ref}
+  end
+
+  defp cancel_tick(%{tick: nil} = state), do: state
+
+  defp cancel_tick(%{tick: ref} = state) do
+    Process.cancel_timer(ref)
+    %{state | tick: nil}
   end
 
   defp audio_ms(state) do

@@ -1,7 +1,7 @@
 defmodule VoiceAssistant.CallTest do
   use ExUnit.Case, async: true
 
-  alias VoiceAssistant.{Call, TestAudio}
+  alias VoiceAssistant.{Call, FakeSTT, TestAudio}
 
   setup do
     id = "call-#{System.unique_integer([:positive])}"
@@ -289,6 +289,42 @@ defmodule VoiceAssistant.CallTest do
     end
   end
 
+  # PROV-9, PIPE-6: a stage that failed is stopped, not merely forgotten. Left
+  # running it went on asking its vendor about the utterance — the whole audio
+  # again, every interval, with the call no longer listening to its events — so
+  # one failure, a rate limit say, became one request after another for the
+  # rest of the call.
+  test "a stage that failed stops asking its vendor (PROV-9, PIPE-6)" do
+    id = "call-stage-error-#{System.unique_integer([:positive])}"
+    test = self()
+    counter = :counters.new(1, [])
+
+    reply = fn _, _ ->
+      :counters.add(counter, 1, 1)
+      send(test, {:asked, :counters.get(counter, 1)})
+      {:error, {:status, 429}}
+    end
+
+    settings =
+      FakeSTT.defaults()
+      |> Keyword.merge(partial_interval_ms: 30, min_audio_ms: 20, timeout_ms: 500, reply: reply)
+
+    {:ok, _pid} = Call.start(id, self(), stt: settings)
+    on_exit(fn -> Call.close(id) end)
+
+    TestAudio.feed(id, TestAudio.tone(200))
+
+    assert_receive {:asked, _}, 500
+    assert_receive {:voice, {:error, {:stt, {:status, 429}}}}, 500
+
+    # A request already in flight may still answer; the one after it may not.
+    drain_asked(200)
+    refute_receive {:asked, _}, 300
+
+    # And the call is still a call (PIPE-7).
+    assert Call.state(id) == :listening
+  end
+
   # A call whose speech-to-text stage is the tests' fake rather than the
   # environment's (PROV-3): what it answers is in the settings.
   defp start_stt_call(settings \\ []) do
@@ -299,6 +335,17 @@ defmodule VoiceAssistant.CallTest do
     {:ok, pid} = Call.start(id, self(), stt: stt)
     on_exit(fn -> Call.close(id) end)
     {id, pid}
+  end
+
+  # Swallows the answers of the requests already in flight when the stage was
+  # stopped, so that what is asserted after them is about the requests that
+  # would follow.
+  defp drain_asked(quiet_ms) do
+    receive do
+      {:asked, _} -> drain_asked(quiet_ms)
+    after
+      quiet_ms -> :ok
+    end
   end
 
   # Every audio frame the call hands the socket until it stops sending them.
