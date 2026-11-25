@@ -16,18 +16,64 @@ defmodule VoiceAssistant.Speech.STTTest do
     STT.push(stream, TestAudio.tone(200))
 
     assert_receive {^tag, {:partial, text}}, 500
-    assert text == "heard #{byte_size(TestAudio.tone(200))} bytes"
+
+    # PROV-11: what is read out is the part successive hypotheses agree on, so
+    # it is a prefix of what the vendor said — without its last word, which may
+    # still be growing.
+    assert text != ""
+    assert String.starts_with?("heard #{byte_size(TestAudio.tone(200))} bytes", text)
   end
 
-  test "the hypothesis rolls forward, and an unchanged one is not sent again (PROV-3)", %{
-    tag: tag
-  } do
-    stream = open(tag, settings(reply: fn _, _ -> {:ok, "same"} end))
+  # PROV-3, PROV-11: a transcript is only read out as it grows, so a hypothesis
+  # that says what the one before it said is not a second thing to show.
+  test "an unchanged hypothesis is not read out again (PROV-3, PROV-11)", %{tag: tag} do
+    stream = open(tag, settings(reply: fn _, _ -> {:ok, "same again"} end))
 
     STT.push(stream, TestAudio.tone(100))
 
     assert_receive {^tag, {:partial, "same"}}, 500
-    refute_receive {^tag, {:partial, "same"}}, 150
+    refute_receive {^tag, {:partial, _}}, 150
+  end
+
+  # PROV-11: a vendor revises what it heard — "Watch your cut." where the words
+  # before were "what your country" — and the transcript already read is not
+  # taken back. The revision also costs nothing but a pause: once two
+  # hypotheses agree again, the transcript goes on growing.
+  test "a revised hypothesis does not take back what was already read (PROV-11)", %{tag: tag} do
+    counter = :counters.new(1, [])
+
+    heard = [
+      "what your country",
+      "what your country can",
+      "watch your cut",
+      "what your country can do",
+      "what your country can do for you"
+    ]
+
+    reply = fn _, _ ->
+      :counters.add(counter, 1, 1)
+      {:ok, heard |> Enum.at(:counters.get(counter, 1) - 1) |> Kernel.||(List.last(heard))}
+    end
+
+    stream = open(tag, settings(reply: reply, min_audio_ms: 20))
+    STT.push(stream, TestAudio.tone(100))
+
+    texts = partials(tag, 500)
+    STT.stop(stream)
+
+    # The two the vendor agreed on, and then only more of the same: every
+    # transcript is a prefix of the one after it.
+    assert Enum.take(texts, 2) == ["what your", "what your country can"], inspect(texts)
+
+    texts
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.each(fn [earlier, later] ->
+      assert String.starts_with?(later, earlier),
+             "the transcript went back from #{inspect(earlier)} to #{inspect(later)}"
+    end)
+
+    assert Enum.all?(texts, &(not String.contains?(String.downcase(&1), "watch"))),
+           "the revised words were read out: #{inspect(texts)}"
   end
 
   test "closing asks for the final hypothesis and stops the stage (PROV-2, PROV-3)", %{tag: tag} do
@@ -37,6 +83,8 @@ defmodule VoiceAssistant.Speech.STTTest do
     STT.push(stream, TestAudio.tone(100))
     STT.close(stream)
 
+    # PROV-11: the final is the vendor's transcription of the whole utterance,
+    # untouched by the agreement the partials were cut to.
     assert_receive {^tag, {:final, text}}, 500
     assert text == "heard #{byte_size(TestAudio.tone(100))} bytes"
     assert_receive {:DOWN, ^ref, :process, ^stream, :normal}, 500
@@ -63,7 +111,7 @@ defmodule VoiceAssistant.Speech.STTTest do
     # 100 ms of audio is 3_200 bytes: the first hypothesis fails, the one after
     # the next push does not.
     reply = fn audio, _ ->
-      if byte_size(audio) < 5_000, do: {:error, :boom}, else: {:ok, "later"}
+      if byte_size(audio) < 5_000, do: {:error, :boom}, else: {:ok, "later on"}
     end
 
     stream = open(tag, settings(reply: reply))
@@ -182,6 +230,27 @@ defmodule VoiceAssistant.Speech.STTTest do
     {:ok, stream} = STT.open(FakeSTT, self(), tag, settings)
     on_exit(fn -> STT.stop(stream) end)
     stream
+  end
+
+  # Every transcript the stage read out in `ms`, in the order it read them.
+  defp partials(tag, ms), do: collect_partials(tag, System.monotonic_time(:millisecond) + ms, [])
+
+  defp collect_partials(tag, deadline, texts) do
+    left = deadline - System.monotonic_time(:millisecond)
+
+    if left <= 0 do
+      Enum.reverse(texts)
+    else
+      receive do
+        {^tag, {:partial, text}} ->
+          collect_partials(tag, deadline, [text | texts])
+
+        _other ->
+          collect_partials(tag, deadline, texts)
+      after
+        left -> Enum.reverse(texts)
+      end
+    end
   end
 
   # When the stage asked its vendor, in a window of `ms`, collected rather than

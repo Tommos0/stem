@@ -34,6 +34,12 @@ thing all of them actually have in common.
   error the pipeline handles (`PIPE-7`) and never a crash.
 - **PROV-10** A stage's request goes through the proxy the environment names
   (`https_proxy`, else `http_proxy`), which the HTTP client does not read itself.
+- **PROV-11** A partial never takes back what an earlier one said. The stage
+  emits as `{:partial, text}` only what successive transcriptions of the same
+  audio agree on, and only more of it as they agree on more, so a transcript
+  read while the user is still speaking only ever grows. The final is the
+  vendor's transcription of the whole utterance, and need not agree with the
+  partials.
 
 ## Configuration
 
@@ -74,14 +80,14 @@ every stage fails on name resolution.
   PROV-2, PROV-3)
 - `lib/voice_assistant/speech/stt/stream.ex` — the handle the pipeline feeds and
   closes, with the rolling hypothesis every HTTP vendor's speech to text shares
-  (PROV-2, PROV-3, PROV-6, PROV-9)
+  (PROV-2, PROV-3, PROV-6, PROV-9, PROV-11)
 - `lib/voice_assistant/speech/stt/groq.ex` — Groq's transcription API (PROV-7,
   PROV-8, PROV-9)
 
 ## Tests
 
 - `test/voice_assistant/providers_test.exs` (PROV-1, PROV-6, PROV-7, PROV-10) — each stage's provider comes from configuration and the call's own modules name no vendor; a key comes from the stage's options or its configuration, and a missing one is reported by name rather than raised; the proxy the environment names becomes the request options the HTTP client takes, and a value that is not a URL is no proxy rather than a crash.
-- `test/voice_assistant/speech/stt_test.exs` (PROV-2, PROV-3, PROV-9) — a stage is opened, fed audio and sends hypotheses before the speech ends, and a final on close of speech; it asks its vendor on `:partial_interval_ms` and waits for an answer rather than asking again for each hypothesis it has emitted; closing it abandons the stream with no further events; a provider's failure or malformed hypothesis arrives as an event and never as a crash.
+- `test/voice_assistant/speech/stt_test.exs` (PROV-2, PROV-3, PROV-9, PROV-11) — a stage is opened, fed audio and sends hypotheses before the speech ends, and a final on close of speech; it asks its vendor on `:partial_interval_ms` and waits for an answer rather than asking again for each hypothesis it has emitted; a partial carries only what successive hypotheses agree on, so a vendor that revises an earlier word does not take back a transcript already read, while the final is that vendor's own transcription; closing it abandons the stream with no further events; a provider's failure or malformed hypothesis arrives as an event and never as a crash.
 - `test/voice_assistant/speech/stt/groq_test.exs` (PROV-7, PROV-8, PROV-9) — the request built against an in-process `Plug`: the WAV the audio is wrapped in, the model and the bearer key, and the transcript parsed out of the response; a missing key, an HTTP error and an unexpected payload each come back as an error.
 - `test/voice_assistant/call_test.exs` (PROV-3) — the call opens the configured stage and passes the hypotheses and the final it emits to the socket.
 - No test: PROV-4, PROV-5 — the model's deltas and synthesis's audio are both phase 4 (`specs/plans/build-order.md`).

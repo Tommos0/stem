@@ -62,7 +62,8 @@ defmodule VoiceAssistant.Speech.STT.Stream do
       request: nil,
       tick: nil,
       closed?: false,
-      partial: nil
+      partial: nil,
+      hypothesis: nil
     }
 
     {:ok, schedule(state)}
@@ -158,11 +159,37 @@ defmodule VoiceAssistant.Speech.STT.Stream do
     end
   end
 
-  # A hypothesis that has not moved is not sent again — but the pace is the
-  # caller's, so neither branch arms a timer here (PROV-6).
-  defp partial(%{partial: text} = state, text), do: state
+  # PROV-11: a partial carries only what successive hypotheses agree on, and
+  # only more of it as they agree on more, so a transcript read as it arrives
+  # only ever grows — a vendor that revises a word ("Watch" for "What") cannot
+  # take back what was already read. The pace is the caller's, so neither
+  # branch arms a timer here (PROV-6).
+  defp partial(state, text) do
+    agreed = agreed_words(state.hypothesis, text)
+    state = %{state | hypothesis: text}
 
-  defp partial(state, text), do: state |> event({:partial, text}) |> Map.put(:partial, text)
+    if byte_size(agreed) > byte_size(state.partial || ""),
+      do: state |> event({:partial, agreed}) |> Map.put(:partial, agreed),
+      else: state
+  end
+
+  # The words two hypotheses have both finished. The first hypothesis agrees
+  # with nothing, and the last word of what they share is left out, because a
+  # word still being written is not a word to show yet.
+  defp agreed_words(nil, _text), do: ""
+
+  defp agreed_words(previous, text) do
+    case :binary.split(common_prefix(previous, text), " ", [:global]) |> Enum.drop(-1) do
+      [] -> ""
+      words -> Enum.join(words, " ")
+    end
+  end
+
+  # The start two hypotheses share, codepoint by codepoint.
+  defp common_prefix(<<char::utf8, rest::binary>>, <<char::utf8, tail::binary>>),
+    do: <<char::utf8, common_prefix(rest, tail)::binary>>
+
+  defp common_prefix(_one, _other), do: ""
 
   defp event(state, event) do
     send(state.owner, {state.tag, event})
