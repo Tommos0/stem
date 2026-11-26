@@ -35,6 +35,25 @@
       </pre>
     </div>
 
+    <div id="lab-pages" class="mt-8">
+      <h2 class="text-lg font-semibold tracking-tight">The stage lab</h2>
+      <p class="mt-2 text-sm leading-6 text-base-content/70">
+        A page per stage and per adjacent pair, so one stage can be looked at on
+        its own: detection, speech to text, the model and the voice, and the
+        pairs between them.
+      </p>
+      <ul class="mt-3 space-y-1 text-sm">
+        <%= for page <- @lab_pages do %>
+          <li>
+            <a href={page.route} class="link">{page.name}</a>
+            <span class="text-xs text-base-content/50">
+              {if page.stages == [], do: "no stage", else: Enum.join(page.stages, " → ")}
+            </span>
+          </li>
+        <% end %>
+      </ul>
+    </div>
+
     <p class="mt-6 text-xs leading-5 text-base-content/50">
       A microphone needs a secure page: <code>localhost</code>, or an <code>https://</code>
       tunnel. On a plain <code>http://</code>

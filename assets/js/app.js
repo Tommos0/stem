@@ -25,6 +25,7 @@ import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/voice_assistant"
 import topbar from "../vendor/topbar"
 import {mountCall} from "./voice"
+import {mountLab} from "./lab"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
@@ -43,6 +44,9 @@ liveSocket.connect()
 
 // the call page's socket and microphone (XPORT-1)
 mountCall()
+
+// a lab page's socket, its input and its own stages (LAB-1, LAB-3, LAB-4)
+mountLab()
 
 // expose liveSocket on window for web console debug logs and latency simulation:
 // >> liveSocket.enableDebug()

@@ -113,6 +113,41 @@ config :voice_assistant, :voice,
   llm_budget_ms: 400,
   tts_budget_ms: 150
 
+# The stage lab (LAB-7): the vendors and models a lab page offers for a stage.
+# The name is what the page shows, the module is what the stage is started with,
+# and a model listed here is one the vendor really serves — a page that offered a
+# model the vendor does not have would fail the call rather than the picker. The
+# stage's own configured provider is the default the page preselects.
+config :voice_assistant, :lab,
+  vendors: %{
+    stt: [
+      %{
+        name: "Groq",
+        provider: VoiceAssistant.Speech.STT.Groq,
+        models: ["whisper-large-v3-turbo", "whisper-large-v3"]
+      }
+    ],
+    llm: [
+      %{
+        name: "OpenRouter",
+        provider: VoiceAssistant.Chat.LLM.OpenRouter,
+        models: [
+          "openai/gpt-4o-mini",
+          "anthropic/claude-3.5-haiku",
+          "meta-llama/llama-3.3-70b-instruct"
+        ]
+      }
+    ],
+    tts: [
+      %{
+        name: "Groq",
+        provider: VoiceAssistant.Speech.TTS.Groq,
+        models: ["canopylabs/orpheus-v1-english"],
+        voices: ["autumn", "diana", "hannah", "austin", "daniel", "troy"]
+      }
+    ]
+  }
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"

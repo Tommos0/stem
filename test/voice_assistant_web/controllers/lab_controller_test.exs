@@ -1,0 +1,111 @@
+defmodule VoiceAssistantWeb.LabControllerTest do
+  use VoiceAssistantWeb.ConnCase
+
+  alias VoiceAssistant.Lab
+
+  # LAB-2, LAB-10: every page is a route the browser answers, and its socket is
+  # the page's own.
+  test "every lab page has a route and a socket (LAB-2, LAB-10)", %{conn: conn} do
+    for page <- Lab.pages() do
+      body = conn |> get(page.route) |> html_response(200)
+
+      assert body =~ page.name
+      assert body =~ ~s(data-page="#{page.id}")
+      assert body =~ ~s(data-input="#{page.input}")
+      assert body =~ ~s(data-socket="#{page.socket}")
+    end
+  end
+
+  # LAB-3: a page whose first stage is detection takes a microphone and a page
+  # that starts at the model or the voice takes a text box.
+  test "a page's input is the page's (LAB-3)", %{conn: conn} do
+    for page <- Lab.pages() do
+      body = conn |> get(page.route) |> html_response(200)
+
+      if page.input == :microphone do
+        assert body =~ ~s(id="lab-mic")
+        refute body =~ ~s(id="lab-text")
+      else
+        assert body =~ ~s(id="lab-text")
+        refute body =~ ~s(id="lab-mic")
+      end
+    end
+  end
+
+  # LAB-4, LAB-5: what a page shows is its own stages' products — the audio
+  # player only on a page that runs synthesis, and the panes are the page's.
+  test "a page carries the audio player only when it runs synthesis (LAB-4, LAB-5)", %{conn: conn} do
+    for page <- Lab.pages() do
+      body = conn |> get(page.route) |> html_response(200)
+
+      assert body =~ ~s(data-shows="#{Enum.join(page.shows, ",")}")
+
+      if :audio in page.shows do
+        assert body =~ ~s(id="lab-audio")
+      else
+        refute body =~ ~s(id="lab-audio")
+      end
+    end
+  end
+
+  # LAB-7, LAB-9: a page carries a picker per stage it runs that configuration
+  # offers a vendor for, with the vendors, their models and — for synthesis —
+  # their voices, and it is the client that sends the choice at a start (LAB-7).
+  test "a page carries a picker per stage it offers a vendor for (LAB-7, LAB-9)", %{conn: conn} do
+    for page <- Lab.pages() do
+      body = conn |> get(page.route) |> html_response(200)
+
+      for stage <- page.stages, Lab.pickable(stage) != [] do
+        assert body =~ ~s(id="lab-picker-#{stage}")
+        assert body =~ ~s(id="lab-vendor-#{stage}")
+        assert body =~ ~s(id="lab-model-#{stage}")
+
+        for vendor <- Lab.pickable(stage) do
+          assert body =~ vendor.name
+
+          for model <- vendor.models do
+            assert body =~ model
+          end
+
+          for voice <- vendor.voices do
+            assert body =~ voice
+          end
+        end
+      end
+
+      # no picker for a stage the page does not run
+      for stage <- [:stt, :llm, :tts] -- page.stages do
+        refute body =~ ~s(id="lab-picker-#{stage}")
+      end
+    end
+  end
+
+  # LAB-6, LOG-6: a page carries the call's log, and its length is
+  # configuration, handed to the client.
+  test "a page carries the log pane, of the length configuration sets (LAB-6, LOG-6)", %{
+    conn: conn
+  } do
+    lines =
+      :voice_assistant |> Application.get_env(:voice, []) |> Keyword.get(:call_log_lines, 500)
+
+    body = conn |> get("/lab/stt") |> html_response(200)
+
+    assert body =~ ~s(id="lab-log")
+    assert body =~ ~s(data-lines="#{lines}")
+  end
+
+  # LAB-10: a route that is not a page is not a page.
+  test "a route that is not a page is not found (LAB-10)", %{conn: conn} do
+    assert conn |> get("/lab/nowhere") |> response(404) =~ "no such lab page"
+  end
+
+  # LAB-2: the six pages are reachable from the call page.
+  test "the call page links to every lab page (LAB-2)", %{conn: conn} do
+    body = conn |> get(~p"/") |> html_response(200)
+
+    for page <- Lab.pages() do
+      assert body =~ ~s(href="#{page.route}")
+      assert body =~ page.name
+    end
+  end
+end

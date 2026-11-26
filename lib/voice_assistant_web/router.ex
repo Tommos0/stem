@@ -18,6 +18,10 @@ defmodule VoiceAssistantWeb.Router do
     pipe_through :browser
 
     get "/", PageController, :home
+
+    # The stage lab's six pages (LAB-2, LAB-10): one route each, and the socket
+    # each page dials is under it (LAB-1).
+    get "/lab/:page", LabController, :show
   end
 
   # Other scopes may use custom stacks.

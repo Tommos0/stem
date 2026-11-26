@@ -21,6 +21,13 @@ defmodule VoiceAssistantWeb.Endpoint do
   socket "/call", VoiceAssistantWeb.CallSocket,
     websocket: [path: "/", timeout: 120_000, max_frame_size: 200_000]
 
+  # The stage lab's socket (LAB-1, LAB-10): the page is in the path, and the
+  # transport's own segment is under it, so a lab page's route is still a page
+  # the router answers — the call page's `path: "/"` would swallow it.
+  # `assets/js/lab.js` dials the page's own socket path.
+  socket "/lab/:page", VoiceAssistantWeb.LabSocket,
+    websocket: [path: "/socket", timeout: 120_000, max_frame_size: 200_000]
+
   socket "/live", Phoenix.LiveView.Socket,
     websocket: [connect_info: [session: @session_options]],
     longpoll: [connect_info: [session: @session_options]]

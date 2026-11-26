@@ -1,0 +1,54 @@
+defmodule VoiceAssistantWeb.SocketEvents do
+  @moduledoc """
+  The call's events, as the JSON a page is sent (XPORT-4).
+
+  The control channel is the same on the call page and on a lab page, so the
+  shape of an event is written once, here, and both sockets write it
+  (`CallSocket`, `LabSocket`). A page that understands one understands the
+  other.
+  """
+
+  @doc """
+  A control message, as the text frame the transport sends.
+  """
+  @spec text(map()) :: {:text, String.t()}
+  def text(event), do: {:text, Jason.encode!(event)}
+
+  @doc """
+  An error a page is told about, as a text frame (XPORT-4).
+
+  A refusal is a message the page can show, never a socket that closes on it:
+  a call that could not start leaves the page able to try again.
+  """
+  @spec error(String.t()) :: {:text, String.t()}
+  def error(reason) when is_binary(reason), do: text(%{type: "error", error: reason})
+
+  @doc """
+  A call's event, as the message a page receives (XPORT-4).
+  """
+  @spec encode(tuple()) :: map()
+  def encode({:state, state}), do: %{type: "state", state: state}
+
+  def encode({:partial, %{transcript: transcript}}),
+    do: %{type: "partial", transcript: transcript}
+
+  def encode({:final, %{transcript: transcript}}), do: %{type: "final", transcript: transcript}
+
+  # The assistant's reply, a delta at a time (XPORT-4, LOG-7): the page appends
+  # it to the conversation, where no log line goes.
+  def encode({:reply, %{text: text}}), do: %{type: "reply", text: text}
+
+  def encode({:tool, %{name: name, arguments: arguments}}),
+    do: %{type: "tool", name: name, arguments: arguments}
+
+  def encode({:interrupted, %{reason: reason}}), do: %{type: "interrupted", reason: reason}
+  def encode({:timing, first_audio_ms}), do: %{type: "timing", first_audio_ms: first_audio_ms}
+  def encode({:call_end, reason}), do: %{type: "call_end", reason: to_string(reason)}
+
+  def encode({:log, %{at: at, kind: kind, text: text}}),
+    do: %{type: "log", at: at, kind: kind, text: text}
+
+  def encode({:error, reason}) when is_binary(reason), do: %{type: "error", error: reason}
+  def encode({:error, reason}), do: %{type: "error", error: inspect(reason)}
+  def encode(other), do: %{type: "event", event: inspect(other)}
+end

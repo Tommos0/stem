@@ -1,0 +1,107 @@
+<Layouts.flash_group flash={@flash} />
+<div class="px-4 py-10 sm:px-6 sm:py-16 lg:px-8 xl:px-28">
+  <div class="mx-auto max-w-2xl">
+    <h1 class="text-2xl font-semibold tracking-tight">{@page.name}</h1>
+    <p class="mt-2 text-sm leading-6 text-base-content/70">{@page.description}</p>
+    <p class="mt-2 text-sm">
+      <a href={~p"/"} class="link">the call page</a>
+      <span class="text-base-content/40">·</span>
+      <span class="text-base-content/50">
+        {if @page.stages == [], do: "no stage", else: Enum.join(@page.stages, " → ")}
+      </span>
+    </p>
+
+    <div
+      id="lab"
+      data-page={@page.id}
+      data-stages={Enum.join(@page.stages, ",")}
+      data-input={@page.input}
+      data-socket={@page.socket}
+      data-lines={@call_log_lines}
+      class="mt-8 rounded-box bg-base-200 p-6"
+    >
+      <div class="flex flex-wrap items-center gap-4">
+        <%= if @page.input == :microphone do %>
+          <button id="lab-mic" type="button" class="btn btn-primary">Enable microphone</button>
+        <% else %>
+          <input
+            id="lab-text"
+            type="text"
+            class="input input-bordered flex-1"
+            placeholder="Type something for the model to answer"
+            autocomplete="off"
+          />
+          <button id="lab-send" type="button" class="btn btn-primary">Send</button>
+        <% end %>
+        <span id="lab-state" class="badge badge-ghost">idle</span>
+        <span id="lab-timing" class="text-sm text-base-content/60"></span>
+      </div>
+
+      <%= if @page.input == :microphone do %>
+        <div class="mt-6 h-2 w-full overflow-hidden rounded-box bg-base-300">
+          <div id="lab-level" class="h-full w-0 bg-primary transition-[width] duration-75"></div>
+        </div>
+      <% end %>
+
+      <%= for picker <- @pickers do %>
+        <div
+          id={"lab-picker-#{picker.stage}"}
+          data-vendors={
+            Jason.encode!(Enum.map(picker.vendors, &Map.take(&1, [:name, :models, :voices])))
+          }
+          class="mt-4 flex flex-wrap items-center gap-2 text-sm"
+        >
+          <span class="w-8 text-base-content/50">{picker.stage}</span>
+          <select id={"lab-vendor-#{picker.stage}"} class="select select-sm">
+            <%= for vendor <- picker.vendors do %>
+              <option value={vendor.name} selected={vendor.name == picker.vendor}>
+                {vendor.name}
+              </option>
+            <% end %>
+          </select>
+          <select id={"lab-model-#{picker.stage}"} class="select select-sm">
+            <%= for model <- picker.models do %>
+              <option value={model} selected={model == picker.model}>{model}</option>
+            <% end %>
+          </select>
+          <%= if picker.stage == :tts do %>
+            <select id="lab-voice-tts" class="select select-sm">
+              <%= for voice <- picker.voices do %>
+                <option value={voice} selected={voice == picker.voice}>{voice}</option>
+              <% end %>
+            </select>
+          <% end %>
+        </div>
+      <% end %>
+
+      <p
+        id="lab-shows"
+        data-shows={Enum.join(@page.shows, ",")}
+        class="mt-6 text-xs tracking-wide text-base-content/40 uppercase"
+      >
+        {Enum.join(@page.shows, " · ")}
+      </p>
+      <pre
+        id="lab-output"
+        class="mt-1 min-h-16 whitespace-pre-wrap text-sm leading-6 text-base-content/80"
+      ></pre>
+
+      <%= if :tts in @page.stages do %>
+        <audio id="lab-audio" controls data-sample-rate="16000" class="mt-2 w-full"></audio>
+      <% end %>
+
+      <pre
+        id="lab-log"
+        data-lines={@call_log_lines}
+        class="mt-4 h-64 overflow-auto rounded-box bg-base-300 p-3 font-mono text-xs leading-5 whitespace-pre-wrap text-base-content/70"
+      ></pre>
+    </div>
+
+    <%= if @page.input == :microphone do %>
+      <p class="mt-6 text-xs leading-5 text-base-content/50">
+        A microphone needs a secure page: <code>localhost</code>, or an <code>https://</code>
+        tunnel.
+      </p>
+    <% end %>
+  </div>
+</div>

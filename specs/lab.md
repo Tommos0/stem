@@ -73,8 +73,9 @@ answer a question about itself and not about the thing that is broken.
 
 ## Tests
 
-- No test: LAB-1 to LAB-10 — the pages are not written yet; their tests arrive
-  with them.
+- `test/voice_assistant/lab_test.exs` (LAB-1, LAB-2, LAB-7, LAB-8) — a page's stages are the ones its socket names and no other stage is opened; the pickers are the vendors and models configuration offers for each stage; and a vendor or model it does not offer is refused with no call started.
+- `test/voice_assistant_web/controllers/lab_controller_test.exs` (LAB-2, LAB-3, LAB-4, LAB-6, LAB-10) — every page has its own route and the home page lists them; a page whose first stage is detection carries the microphone control and a page whose first stage is the model or synthesis carries a text box; a page that runs synthesis carries the audio player and the others do not; and a page carries the log pane.
+- `test/voice_assistant_web/lab_socket_test.exs` (LAB-1, LAB-4, LAB-5, LAB-9) — a call on a lab socket runs its stages and no others, audio arrives only when synthesis is one of them, a choice made on the page reaches the call, and the configuration is the same afterwards.
 - No test: LAB-11 — that the lab drives the same call process, detector and
   stage handles as the full page is the shape of the code rather than a
   behaviour a test can see: the lab's own tests run those same modules.
