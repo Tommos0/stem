@@ -53,8 +53,11 @@ without touching another:
 - `:llm` — `provider:`, `model:`, `api_key:`, `url:`
 - `:tts` — `provider:`, `model:`, `voice:`, `api_key:`, `url:`
 
-Built in: `VoiceAssistant.Speech.STT.Groq`, `…STT.OpenAI`,
-`…Chat.LLM.OpenRouter`, `…Speech.TTS.OpenAI`. A key reaches a stage from the
+Built in: `VoiceAssistant.Speech.STT.Groq`, `…Chat.LLM.OpenRouter` and
+`…Speech.TTS.Groq`. Each of them speaks a vendor's HTTP API and nothing more,
+so a stage can be pointed at another vendor of the same shape — OpenAI's
+transcription or speech endpoint, say — by configuration alone (PROV-6). A key
+reaches a stage from the
 environment through `config/runtime.exs`; it is never written into the tree, and
 its variable is named for the vendor — `GROQ_API_KEY` for Groq — so the stage and
 its vendor read the same in configuration and in the environment.
@@ -85,13 +88,20 @@ every stage fails on name resolution.
   PROV-8, PROV-9)
 - `lib/voice_assistant/chat/llm.ex` — the model's streaming behaviour (PROV-1,
   PROV-2, PROV-4)
+- `lib/voice_assistant/chat/llm/stream.ex` — the stream every model provider
+  shares: the request in its own process, the deltas and tool calls it emits,
+  and the end or the failure (PROV-2, PROV-4, PROV-9)
 - `lib/voice_assistant/chat/llm/openrouter.ex` — OpenRouter's chat completions:
   text deltas, tool calls and the stop reason (PROV-4, PROV-7, PROV-8, PROV-9,
   PROV-10)
 - `lib/voice_assistant/speech/tts.ex` — synthesis's streaming behaviour (PROV-1,
   PROV-2, PROV-5)
-- `lib/voice_assistant/speech/tts/openai.ex` — OpenAI's speech endpoint: the
-  audio chunks of a clause (PROV-5, PROV-7, PROV-8, PROV-9, PROV-10)
+- `lib/voice_assistant/speech/tts/stream.ex` — the stage every synthesis
+  provider shares: the clauses in the order they were given, one request at a
+  time, and the audio framed as the transport writes it (PROV-2, PROV-5, PROV-9)
+- `lib/voice_assistant/speech/tts/groq.ex` — Groq's speech endpoint, which is
+  the OpenAI shape: the audio of one clause (PROV-5, PROV-7, PROV-8, PROV-9,
+  PROV-10)
 - `lib/voice_assistant/audio.ex` — the frames the transport writes, and the
   resample that brings a vendor's answer to its rate (PROV-5)
 
