@@ -213,6 +213,11 @@ defmodule VoiceAssistant.CallTest do
   # LOG-1, LOG-2: a line per event, in the order the events happen, each with
   # the time since the call started.
   test "the call emits a line per event, in order and with a monotonic time (LOG-1, LOG-2)" do
+    # `setup`'s own call shares this socket, and its idle line is already in the
+    # mailbox: a line is stamped from the call it belongs to, so two calls'
+    # lines in one list are not one increasing sequence. They go before this
+    # test's own call starts, and what is left is one call's lines.
+    flush_voice()
     {id, _pid} = start_stt_call()
 
     TestAudio.feed(id, TestAudio.tone(60))
@@ -266,6 +271,19 @@ defmodule VoiceAssistant.CallTest do
 
   # Every log line of one round trip, in the order the socket received them, up
   # to the timing line that ends the utterance (LOG-1).
+  # Everything the calls started so far have already sent, so that what is read
+  # next belongs to the call the test is about. A message is in the mailbox
+  # before the send that put it there returns, and `Call.start/3` returns after
+  # the call's `init/1` has sent its first events, so there is nothing to wait
+  # for here.
+  defp flush_voice do
+    receive do
+      {:voice, _} -> flush_voice()
+    after
+      0 -> :ok
+    end
+  end
+
   defp log_lines(acc \\ []) do
     receive do
       {:voice, {:log, %{kind: "timing"} = line}} ->
