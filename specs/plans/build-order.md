@@ -78,7 +78,8 @@ first token, 74 ms to the first 30-character clause, ~740 ms for Groq to
 synthesize it (~2.7x faster than playback). So **LAT-1's 800 ms is not met on a
 live call**; its budget is asserted over fixtures and the harness that does it is
 phase 6, so the requirement is neither demonstrated nor refuted here, and the
-figure above is what a real call costs. `tmp/probe_reply.exs` reproduces it, and
+figure above is what a real call costs. `dev/probe_reply.exs` reproduces it (a developer tool and not a test: it
+uses the network and the keys), and
 the model's first token and one clause's synthesis are what the first audio is
 made of — not the clause length alone. The three per-stage budgets (250/400/150)
 are LAT-1 divided between the stages, and a real call overruns the model's.
