@@ -35,6 +35,18 @@ config :voice_assistant, :stt,
   provider: VoiceAssistant.Speech.STT.Groq,
   api_key: System.get_env("GROQ_API_KEY")
 
+# The model is configured the same way, and the environment names it when it has
+# a preference (OPENROUTER_MODEL); without one the provider's own default
+# answers, so a stage with no model named is not a stage with no model.
+model = System.get_env("OPENROUTER_MODEL")
+
+config :voice_assistant,
+       :llm,
+       [
+         provider: VoiceAssistant.Chat.LLM.OpenRouter,
+         api_key: System.get_env("OPENROUTER_API_KEY")
+       ] ++ if(model, do: [model: model], else: [])
+
 # Synthesis is configured the same way, with the voice it speaks in: which
 # vendor, which model and which voice a stage uses is configuration (PROV-6).
 config :voice_assistant, :tts,

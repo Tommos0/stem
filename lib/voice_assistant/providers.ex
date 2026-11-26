@@ -18,6 +18,7 @@ defmodule VoiceAssistant.Providers do
   # and URL are that provider's own defaults.
   @builtin %{
     stt: VoiceAssistant.Speech.STT.Groq,
+    llm: VoiceAssistant.Chat.LLM.OpenRouter,
     tts: VoiceAssistant.Speech.TTS.Groq
   }
 
