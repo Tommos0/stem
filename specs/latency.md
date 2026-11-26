@@ -36,14 +36,19 @@ enforced by a test that fails, not a dashboard nobody reads.
 
 ## Configuration
 
-Each budget is configuration with the defaults above, so a slower machine can
-raise them deliberately, with the spec updated in the same change:
+Each budget is configuration with its default named here, so a slower machine
+can raise one deliberately, with the spec updated in the same change:
 
-- `:stt_budget_ms`, `:llm_budget_ms`, `:tts_budget_ms` — per-stage, for LAT-4
-- `:first_audio_p95_ms` — LAT-1
-- `:barge_in_silence_ms` — LAT-2
-- `:clause_gap_ms` — LAT-3
-- `:tool_filler_after_ms` — LAT-5
+- `:stt_budget_ms` (250), `:llm_budget_ms` (400), `:tts_budget_ms` (150) —
+  per-stage, for LAT-4: the three are LAT-1's 800 ms divided between the stages
+  that spend it, so a stage over its own share is the one that broke the path's
+  budget. They are tripwires and not targets — a stage over its share is logged
+  and the utterance still completes — and a call whose vendor is slower than
+  its share says so every time it is.
+- `:first_audio_p95_ms` (800) — LAT-1
+- `:barge_in_silence_ms` (150) — LAT-2
+- `:clause_gap_ms` (500) — LAT-3
+- `:tool_filler_after_ms` (1500) — LAT-5
 
 ## Out of scope
 

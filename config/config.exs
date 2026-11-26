@@ -101,15 +101,17 @@ config :voice_assistant, :voice,
   clause_max_chars: 30,
   # The longest silence allowed between two clauses of one reply (LAT-3).
   clause_gap_ms: 500,
-  # Each stage's own budget, for LAT-4. The spec's `## Configuration` section
-  # names these three and says each is "configuration with the defaults above",
-  # but no number is stated above them — LAT-1's 800 ms is the whole path's
-  # first audio, not one stage's — so none is set here, and a stage with no
-  # budget is not a stage that can be over one. Setting them is the user's, with
-  # the spec updated in the same change.
-  stt_budget_ms: nil,
-  llm_budget_ms: nil,
-  tts_budget_ms: nil
+  # Each stage's own budget, for LAT-4: LAT-1's 800 ms divided between the three
+  # stages that spend it, so a stage over its own share is the one that broke
+  # the path's budget. A tripwire, not a target — a stage over its share is
+  # logged and the utterance still completes.
+  #
+  # The model's share is the one to expect a real call to exceed: measured live
+  # against OpenRouter, its first token came 671 ms after the request. That is
+  # the number the line exists to report.
+  stt_budget_ms: 250,
+  llm_budget_ms: 400,
+  tts_budget_ms: 150
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
