@@ -1,11 +1,11 @@
 defmodule VoiceAssistant.CallTest do
   use ExUnit.Case, async: true
 
-  alias VoiceAssistant.{Call, FakeSTT, TestAudio}
+  alias VoiceAssistant.{Call, FakeLLM, FakeSTT, FakeTTS, TestAudio}
 
   setup do
     id = "call-#{System.unique_integer([:positive])}"
-    {:ok, _pid} = Call.start(id, self())
+    {:ok, _pid} = call(id)
     on_exit(fn -> Call.close(id) end)
     %{id: id}
   end
@@ -50,11 +50,12 @@ defmodule VoiceAssistant.CallTest do
 
     assert_receive {:voice, {:state, :thinking}}, 500
 
-    audio = collect_audio()
-    assert byte_size(audio) > 3_000
-    # 800 ms of speech and its window, not the four seconds a window counted per
-    # frame rather than per millisecond gives.
-    assert byte_size(audio) < 32_000
+    # What the stage was asked about is the utterance: the 100 ms of speech and
+    # the silence window after it, not the four seconds a window counted per
+    # frame rather than per millisecond would give.
+    ms = final_audio_ms()
+    assert ms >= 100
+    assert ms < 1_000
   end
 
   test "speech while speaking is a barge-in and stops the audio (TURN-4)", %{id: id} do
@@ -140,8 +141,7 @@ defmodule VoiceAssistant.CallTest do
   test "a call whose stage has no key says so and carries on (PROV-7, PIPE-7)" do
     id = "call-nokey-#{System.unique_integer([:positive])}"
 
-    {:ok, _pid} =
-      Call.start(id, self(), stt: [provider: VoiceAssistant.Speech.STT.Groq, api_key: nil])
+    {:ok, _pid} = call(id, stt: [provider: VoiceAssistant.Speech.STT.Groq, api_key: nil])
 
     on_exit(fn -> Call.close(id) end)
 
@@ -176,8 +176,7 @@ defmodule VoiceAssistant.CallTest do
   # with the frame that confirmed it.
   test "the pre-roll is the utterance's first audio (TURN-10)" do
     id = "call-preroll-#{System.unique_integer([:positive])}"
-
-    {:ok, _pid} = Call.start(id, self(), stt: VoiceAssistant.FakeSTT.defaults(), pre_roll_ms: 100)
+    {:ok, _pid} = call(id, pre_roll_ms: 100)
     on_exit(fn -> Call.close(id) end)
 
     TestAudio.feed(id, TestAudio.tone(20))
@@ -187,8 +186,7 @@ defmodule VoiceAssistant.CallTest do
 
     # 60 ms of speech and the 100 ms silence window would be this much; the tone
     # and the quiet that came before the confirmation are on top of it.
-    audio = collect_audio()
-    assert byte_size(audio) > (60 + 100) * 32
+    assert final_audio_ms() > 160
   end
 
   # TURN-11: speech that never grows past the minimum is dropped — no final, no
@@ -196,8 +194,7 @@ defmodule VoiceAssistant.CallTest do
   test "an utterance too short to transcribe leaves no transcript (TURN-11)" do
     id = "call-short-#{System.unique_integer([:positive])}"
 
-    {:ok, _pid} =
-      Call.start(id, self(), stt: VoiceAssistant.FakeSTT.defaults(), min_utterance_ms: 200)
+    {:ok, _pid} = call(id, min_utterance_ms: 200)
 
     on_exit(fn -> Call.close(id) end)
 
@@ -241,6 +238,18 @@ defmodule VoiceAssistant.CallTest do
     assert index_of(texts, "end, level") < index_of(texts, "close")
     assert Enum.any?(texts, &(&1 =~ ~r/^(partial|final) request, \d+ ms of audio$/))
     assert "thinking" in texts
+
+    # PIPE-3, PIPE-4, LOG-1, LOG-7: the reply's own lines, in the order the
+    # reply happens — the model's delta, the clause it was cut into, and the
+    # clause spoken with the length of audio it produced — and all of them
+    # after the transcript they answer.
+    kinds = Enum.map(lines, & &1.kind)
+    reply_at = Enum.find_index(kinds, &(&1 == "reply"))
+    clause_at = Enum.find_index(kinds, &(&1 == "clause"))
+
+    assert reply_at > index_of(texts, "close")
+    assert clause_at > reply_at
+    assert Enum.any?(lines, &(&1.kind == "tts" and &1.text =~ ~r/^spoken ".+", \d+ bytes$/))
   end
 
   # LOG-3: the line that decides an utterance says what it heard.
@@ -267,6 +276,282 @@ defmodule VoiceAssistant.CallTest do
     assert byte_size(frame) > 0
     assert_receive {:voice, {:log, %{kind: "timing", text: text}}}, 2000
     assert text =~ "to first audio"
+  end
+
+  ## the reply
+
+  # PIPE-3, PIPE-9: the turn's transcript is what the model is asked, and the
+  # assistant's own instructions go with it.
+  test "the model is asked with the turn's transcript (PIPE-9)" do
+    {id, _pid} = start_call(llm: [notify: self()])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:fake_llm, {:request, messages, _task}}, 2_000
+    assert [%{role: "system", content: system}, %{role: "user", content: transcript}] = messages
+    assert system =~ "voice assistant"
+    assert transcript =~ "heard"
+  end
+
+  # PIPE-3, PIPE-4: the reply's text reaches the page as it is written, and each
+  # clause of it reaches the page as it is cut and spoken, with the audio it
+  # produced.
+  test "the reply is cut into clauses and spoken as it arrives (PIPE-3, PIPE-4)" do
+    {id, _pid} =
+      start_call(
+        llm: [deltas: ["Hello there. ", "How are you?"]],
+        tts: [audio: TestAudio.tone(200)]
+      )
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:reply, %{text: "Hello there. "}}}, 2_000
+    assert_receive {:voice, {:reply, %{text: "How are you?"}}}, 2_000
+    assert_receive {:voice, {:log, %{kind: "clause", text: ~s("Hello there.")}}}, 2_000
+    assert_receive {:voice, {:log, %{kind: "tts", text: spoken}}}, 2_000
+    assert spoken =~ ~s(spoken "Hello there.")
+    assert spoken =~ ~r/\d+ bytes$/
+    assert_receive {:voice, {:log, %{kind: "clause", text: ~s("How are you?")}}}, 3_000
+    assert_receive {:voice, {:log, %{kind: "timing"}}}, 5_000
+  end
+
+  # PIPE-4: the first clause is spoken while the rest of the reply is still
+  # being written — here with a model that never finishes writing it, so the
+  # audio cannot have waited for the stream to end.
+  test "the first clause's audio arrives before the model's stream ends (PIPE-4)" do
+    {id, _pid} = start_call(llm: [deltas: ["Hello there. "], never: true])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:log, %{kind: "clause", text: ~s("Hello there.")}}}, 2_000
+    assert_receive {:voice, {:audio, _frame}}, 2_000
+    assert_receive {:voice, {:state, :speaking}}, 2_000
+    assert Call.state(id) == :speaking
+  end
+
+  # LAT-3: the silence between two clauses of one reply stays under
+  # `:clause_gap_ms`. The frames the socket is given are the reply's audio, one
+  # per frame interval, so the longest gap between two of them is the longest
+  # silence in the reply.
+  test "the silence between two clauses stays under :clause_gap_ms (LAT-3)" do
+    {id, _pid} =
+      start_call(llm: [deltas: ["One. ", "Two. ", "Three."]], tts: [audio: TestAudio.tone(200)])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    times = frame_times([], 3_000)
+    assert length(times) >= 20
+
+    gap =
+      times
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.map(fn [at, next] -> next - at end)
+      |> Enum.max()
+
+    budget = Keyword.get(voice_settings(), :clause_gap_ms, 500)
+    assert gap < budget, "the longest silence between two clauses was #{gap} ms"
+  end
+
+  # PIPE-2, PIPE-6: the turn runs in a process of its own, and a barge-in takes
+  # it and the stages under it with it — the reply stops where it was, and
+  # nothing asks a vendor for the clause after the one in flight.
+  test "a barge-in mid-reply stops the reply's clauses and its audio (PIPE-2, PIPE-6)" do
+    {id, _pid} =
+      start_call(
+        llm: [deltas: ["One. Two. Three. Four. Five. Six. Seven. Eight."], notify: self()],
+        tts: [audio: TestAudio.tone(500)]
+      )
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+    assert_receive {:voice, {:state, :speaking}}, 2_000
+    assert_receive {:voice, {:audio, _frame}}, 2_000
+
+    # The request the model's stream has in flight (PIPE-6): a barge-in closes
+    # the stream, and the stream takes its request with it.
+    assert_receive {:fake_llm, {:request, _messages, request}}, 2_000
+    ref = Process.monitor(request)
+
+    # Everything the socket has already been sent, so that what follows is what
+    # the barge-in caused.
+    flush_voice()
+
+    TestAudio.feed(id, TestAudio.tone(60))
+
+    assert_receive {:voice, {:interrupted, %{reason: :barge_in}}}, 1_000
+    assert_receive {:voice, {:log, %{kind: "state", text: "listening"}}}, 1_000
+    assert Call.state(id) == :listening
+
+    assert_receive {:DOWN, ^ref, :process, ^request, _reason}, 1_000
+    refute_receive {:voice, {:audio, _frame}}, 300
+    refute_receive {:voice, {:log, %{kind: "clause"}}}, 300
+  end
+
+  # PIPE-7: a model that failed ends the utterance and not the call, and the
+  # assistant says so through synthesis.
+  test "a model that failed is said out loud and the call carries on (PIPE-7)" do
+    {id, _pid} = start_call(llm: [error: :boom])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:error, {:llm, :boom}}}, 2_000
+    assert_receive {:voice, {:log, %{kind: "clause", text: text}}}, 2_000
+    assert text =~ "Sorry"
+    assert_receive {:voice, {:audio, _frame}}, 2_000
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+    assert Call.state(id) == :listening
+  end
+
+  # PIPE-7: a synthesis that failed is said out loud by nothing — the call has
+  # no voice left — and it is still a call.
+  test "a synthesis that failed leaves the call listening (PIPE-7)" do
+    # A voice that cannot speak the clause: the failure reaches the call, the
+    # utterance is over, and there is no voice left to say so with.
+    {id, _pid} = start_call(tts: [reply: fn _text, _settings -> {:error, :boom} end])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:error, {:tts, :boom}}}, 2_000
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+    assert Call.state(id) == :listening
+  end
+
+  # LAT-4: a stage over its own budget is measured and logged as a violation,
+  # and nothing else happens — the utterance is still completed.
+  test "a stage over its budget is logged and the call carries on (LAT-4)" do
+    # A budget no stage can be under, so that this call is measurably over one.
+    {id, _pid} = start_call(voice: [llm_budget_ms: -1])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:log, %{kind: "violation", text: text}}}, 2_000
+    assert text =~ "llm over budget"
+    assert text =~ "utterance 1"
+    assert_receive {:voice, {:audio, _frame}}, 2_000
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+    assert Call.state(id) == :listening
+  end
+
+  # PIPE-3: a call whose reply has no model in it says the transcript itself.
+  test "a call with no model in its reply speaks the transcript (PIPE-3)" do
+    {id, _pid} = start_call(stages: [:stt, :tts], llm: [notify: self()])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:log, %{kind: "clause", text: text}}}, 2_000
+    assert text =~ "heard"
+    assert_receive {:voice, {:audio, _frame}}, 2_000
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+    assert Call.state(id) == :listening
+    refute_received {:fake_llm, _request}
+  end
+
+  # LAB-1: a call runs only the stages it names, and a call that names none runs
+  # its detection and nothing else — no stage is opened, and nothing crashes.
+  test "a call with no stages runs without one (LAB-1)" do
+    {id, _pid} = start_call(stages: [])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    refute_receive {:fake_llm, _request}, 300
+    refute_receive {:voice, {:audio, _frame}}, 0
+    refute_receive {:voice, {:log, %{kind: "stt"}}}, 0
+    assert Call.state(id) == :listening
+  end
+
+  # LAB-1, LAB-3: a call whose stages are the model alone is asked the turn and
+  # has no voice to say the answer with.
+  test "a call with only the model answers a text turn without audio (LAB-1, LAB-3)" do
+    {id, _pid} = start_call(stages: [:llm], llm: [notify: self()])
+
+    Call.text(id, "what time is it?")
+
+    assert_receive {:fake_llm, {:request, messages, _task}}, 2_000
+    assert [%{role: "system"}, %{role: "user", content: "what time is it?"}] = messages
+    assert_receive {:voice, {:reply, %{text: "a reply"}}}, 2_000
+    assert_receive {:voice, {:log, %{kind: "clause", text: ~s("a reply")}}}, 2_000
+    assert_receive {:voice, {:timing, _ms}}, 2_000
+    assert Call.state(id) == :listening
+    refute_received {:voice, {:audio, _frame}}
+  end
+
+  # LAB-1, LAB-3: a call whose stages are the voice alone speaks the text it is
+  # given, with no model and nothing transcribed.
+  test "a call with only synthesis speaks the text it is given (LAB-1, LAB-3)" do
+    {id, _pid} = start_call(stages: [:tts], llm: [notify: self()])
+
+    Call.text(id, "say this")
+
+    assert_receive {:voice, {:log, %{kind: "clause", text: ~s("say this")}}}, 2_000
+    assert_receive {:voice, {:audio, _frame}}, 2_000
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+    assert Call.state(id) == :listening
+    refute_received {:fake_llm, _request}
+  end
+
+  # PIPE-9, LOG-1, LOG-7: a tool call the model asked for is logged and reaches
+  # the page, and the reply carries on past it.
+  test "a tool call the model asks for is logged and reaches the page (PIPE-9)" do
+    call = %{id: "call_1", name: "get_time", arguments: "{}"}
+    {id, _pid} = start_call(llm: [tool_call: call])
+
+    Call.text(id, "what time is it?")
+
+    assert_receive {:voice, {:tool, %{name: "get_time", arguments: "{}"}}}, 2_000
+    assert_receive {:voice, {:log, %{kind: "tool", text: "call get_time"}}}, 2_000
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+    assert Call.state(id) == :listening
+  end
+
+  # PIPE-9: the conversation is built fresh for each turn — the prompt and this
+  # turn's transcript, and nothing of the turn before it.
+  test "each turn's request is the prompt and that turn's transcript (PIPE-9)" do
+    {id, _pid} = start_call(llm: [notify: self()])
+
+    Call.text(id, "first turn")
+    assert_receive {:fake_llm, {:request, first, _task}}, 2_000
+    assert [%{role: "system"}, %{role: "user", content: "first turn"}] = first
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+
+    Call.text(id, "second turn")
+    assert_receive {:fake_llm, {:request, second, _task}}, 2_000
+    assert [%{role: "system"}, %{role: "user", content: "second turn"}] = second
+  end
+
+  # LAB-1, LAB-3: a call that runs no reply stages is a transcription bench.
+  # Text handed to it has nothing to answer with, and it stays where it is.
+  test "a call with no reply stages ignores text (LAB-1, LAB-3)" do
+    {id, _pid} = start_call(stages: [:stt])
+
+    Call.text(id, "anything at all")
+
+    refute_receive {:voice, {:state, :thinking}}, 200
+    refute_receive {:voice, {:audio, _frame}}, 200
+    assert Call.state(id) == :idle
+  end
+
+  # LAB-3: a turn that starts from the text box is a turn like any other: no
+  # speech, nothing transcribed, and a reply spoken back.
+  test "a turn from the text box replies without speech (LAB-3)" do
+    {id, _pid} = start_call(llm: [notify: self()])
+
+    Call.text(id, "what time is it?")
+
+    assert_receive {:fake_llm, {:request, messages, _task}}, 2_000
+    assert [%{role: "system"}, %{role: "user", content: "what time is it?"}] = messages
+    assert_receive {:voice, {:state, :speaking}}, 2_000
+    assert_receive {:voice, {:audio, _frame}}, 2_000
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+    assert Call.state(id) == :listening
   end
 
   # Every log line of one round trip, in the order the socket received them, up
@@ -327,7 +612,7 @@ defmodule VoiceAssistant.CallTest do
       FakeSTT.defaults()
       |> Keyword.merge(partial_interval_ms: 30, min_audio_ms: 20, timeout_ms: 500, reply: reply)
 
-    {:ok, _pid} = Call.start(id, self(), stt: settings)
+    {:ok, _pid} = call(id, stt: settings)
     on_exit(fn -> Call.close(id) end)
 
     TestAudio.feed(id, TestAudio.tone(200))
@@ -343,16 +628,61 @@ defmodule VoiceAssistant.CallTest do
     assert Call.state(id) == :listening
   end
 
+  # A call of its own, whose every stage is the tests' fake (HARNESS-5): what a
+  # stage answers is its settings, so nothing here reaches a vendor and no test
+  # needs a key.
+  defp start_call(opts) do
+    id = "call-#{System.unique_integer([:positive])}"
+    {:ok, pid} = call(id, opts)
+    on_exit(fn -> Call.close(id) end)
+    {id, pid}
+  end
+
+  defp call(id, opts \\ []) do
+    stages = [
+      stt: Keyword.merge(FakeSTT.defaults(), Keyword.get(opts, :stt, [])),
+      llm: Keyword.merge(FakeLLM.defaults(), Keyword.get(opts, :llm, [])),
+      tts: Keyword.merge(FakeTTS.defaults(), Keyword.get(opts, :tts, []))
+    ]
+
+    Call.start(id, self(), Keyword.merge(opts, stages))
+  end
+
   # A call whose speech-to-text stage is the tests' fake rather than the
   # environment's (PROV-3): what it answers is in the settings.
   defp start_stt_call(settings \\ []) do
-    id = "call-stt-#{System.unique_integer([:positive])}"
+    start_call(stt: settings)
+  end
 
-    stt = Keyword.merge(VoiceAssistant.FakeSTT.defaults(), settings)
+  # Every audio frame the socket is given, with the moment it arrived: what a
+  # reply's silence is measured on (LAT-3).
+  defp frame_times(acc, quiet_ms) do
+    receive do
+      {:voice, {:audio, _frame}} -> frame_times([now_ms() | acc], quiet_ms)
+    after
+      quiet_ms -> Enum.reverse(acc)
+    end
+  end
 
-    {:ok, pid} = Call.start(id, self(), stt: stt)
-    on_exit(fn -> Call.close(id) end)
-    {id, pid}
+  defp now_ms, do: System.monotonic_time(:millisecond)
+
+  defp voice_settings, do: Application.get_env(:voice_assistant, :voice, [])
+
+  # The length of audio the speech-to-text stage was asked about (PROV-3): the
+  # utterance the call built, as the stage that received it counted it.
+  defp final_audio_ms do
+    receive do
+      {:voice, {:log, %{kind: "stt", text: text}}} ->
+        case Regex.run(~r/^final request, (\d+) ms of audio$/, text) do
+          [_, ms] -> String.to_integer(ms)
+          _ -> final_audio_ms()
+        end
+
+      {:voice, _other} ->
+        final_audio_ms()
+    after
+      2_000 -> flunk("no final request arrived")
+    end
   end
 
   # Swallows the answers of the requests already in flight when the stage was
@@ -363,15 +693,6 @@ defmodule VoiceAssistant.CallTest do
       {:asked, _} -> drain_asked(quiet_ms)
     after
       quiet_ms -> :ok
-    end
-  end
-
-  # Every audio frame the call hands the socket until it stops sending them.
-  defp collect_audio(acc \\ <<>>) do
-    receive do
-      {:voice, {:audio, frame}} -> collect_audio(acc <> frame)
-    after
-      300 -> acc
     end
   end
 end

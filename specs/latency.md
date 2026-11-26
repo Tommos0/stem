@@ -54,9 +54,10 @@ raise them deliberately, with the spec updated in the same change:
 
 ## Tests
 
-- No test: LAT-3, LAT-4 — the silence between two clauses and the per-stage
-  budget violation are not written yet; both arrive with the model and
-  synthesis.
+- `test/voice_assistant/call_test.exs` (LAT-3, LAT-4) — the silence between two
+  clauses of one reply stays under `:clause_gap_ms`, and a stage that exceeds its
+  own configured budget is logged as a violation naming the stage, the utterance
+  and the measured value while the utterance is still completed.
 - No test: LAT-1, LAT-2, LAT-5 to LAT-8 — the harness that measures the first
   audio and the barge-in silence through the whole pipeline and fails the suite
   is phase 6, with barge-in itself in phase 5; LAT-5's filler needs a tool slow

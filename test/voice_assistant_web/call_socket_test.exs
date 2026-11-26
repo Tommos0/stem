@@ -59,6 +59,31 @@ defmodule VoiceAssistantWeb.CallSocketTest do
     assert %{"type" => "partial", "transcript" => "half a sen"} = Jason.decode!(reply)
   end
 
+  # XPORT-4, LOG-7: the assistant's reply reaches the page as a control message
+  # of its own, a delta at a time, for the conversation pane.
+  test "a reply delta goes back as a control frame (XPORT-4)" do
+    {:ok, state} = CallSocket.init(%{})
+
+    assert {:push, {:text, reply}, ^state} =
+             CallSocket.handle_info({:voice, {:reply, %{text: "Hello the"}}}, state)
+
+    assert %{"type" => "reply", "text" => "Hello the"} = Jason.decode!(reply)
+  end
+
+  # XPORT-4: a tool call the model asked for goes back as a control frame of its
+  # own, for the page and for the tool loop that answers it.
+  test "a tool call goes back as a control frame (XPORT-4)" do
+    {:ok, state} = CallSocket.init(%{})
+
+    assert {:push, {:text, tool}, ^state} =
+             CallSocket.handle_info(
+               {:voice, {:tool, %{name: "get_time", arguments: "{}"}}},
+               state
+             )
+
+    assert %{"type" => "tool", "name" => "get_time", "arguments" => "{}"} = Jason.decode!(tool)
+  end
+
   # LOG-2, LOG-4: a log line is a control frame of its own, carrying its time,
   # its kind and its text.
   test "a log line goes back as a control frame (LOG-2, LOG-4)" do

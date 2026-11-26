@@ -5,23 +5,29 @@ defmodule VoiceAssistant.Call do
 
   The state machine is the whole of this module. `:idle` waits for speech,
   `:listening` collects an utterance and feeds its audio to speech to text as
-  it arrives (PROV-3), `:thinking` has one in flight, and `:speaking` is playing
-  its audio back. Speech detected in either of the last
-  two is a barge-in (TURN-4, TURN-5): the utterance's process is terminated and
-  the call is listening again before the next frame is looked at.
+  it arrives (PROV-3), `:thinking` has one in flight — the reply's model and
+  synthesis, in the utterance's own process (PIPE-2) — and `:speaking` is
+  playing its audio back. Speech detected in either of the last two is a
+  barge-in (TURN-4, TURN-5): the utterance's process is terminated, with the
+  stages under it, and the call is listening again before the next frame is
+  looked at.
   """
+
+  require Logger
 
   use GenServer, restart: :temporary
 
-  alias VoiceAssistant.{CallLog, Providers, Utterance, VAD}
+  alias VoiceAssistant.{CallLog, Pipeline, Providers, Utterance, VAD}
   alias VoiceAssistant.Speech.STT
 
   @registry VoiceAssistant.CallRegistry
   @supervisor VoiceAssistant.CallSupervisor
 
   @doc """
-  Starts a call. `opts` are the call's own (`:id`, `:socket`) and, for a test
-  that wants a stage of its own, that stage's settings under `:stt`.
+  Starts a call. `opts` are the call's own (`:id`, `:socket`), the `:stages` it
+  runs (all of them by default), each stage's settings under `:stt`, `:llm` and
+  `:tts` — for a test that wants a stage of its own — and `:voice` for a
+  setting this call overrides, a budget included (LAT-4).
   """
   def start(id, socket, opts \\ []) do
     DynamicSupervisor.start_child(@supervisor, {__MODULE__, [id: id, socket: socket] ++ opts})
@@ -38,6 +44,13 @@ defmodule VoiceAssistant.Call do
 
   def close(id), do: GenServer.cast(via(id), :close)
 
+  @doc """
+  Starts a turn from text rather than from speech (LAB-3): what it says, in the
+  text box, is the turn's transcript. A turn already in flight is interrupted
+  first.
+  """
+  def text(id, text), do: GenServer.cast(via(id), {:text, text})
+
   @doc "The call's state, or `nil` for a call that is not running."
   def state(id) do
     GenServer.call(via(id), :state)
@@ -47,8 +60,13 @@ defmodule VoiceAssistant.Call do
 
   @impl true
   def init(opts) do
-    settings = Application.get_env(:voice_assistant, :voice, [])
+    settings =
+      Application.get_env(:voice_assistant, :voice, [])
+      |> Keyword.merge(Keyword.get(opts, :voice, []))
+
     stt = Providers.settings(:stt) |> Keyword.merge(Keyword.get(opts, :stt, []))
+    llm = Providers.settings(:llm) |> Keyword.merge(Keyword.get(opts, :llm, []))
+    tts = Providers.settings(:tts) |> Keyword.merge(Keyword.get(opts, :tts, []))
 
     state = %{
       id: Keyword.fetch!(opts, :id),
@@ -58,6 +76,9 @@ defmodule VoiceAssistant.Call do
       idle_timeout_ms: Keyword.get(settings, :idle_timeout_ms, 120_000),
       vad: VAD.new(Keyword.get(settings, :vad, [])),
       started_at: now(),
+      voice: settings,
+      stages: Keyword.get(opts, :stages, [:stt, :llm, :tts]),
+      turn: 0,
       state: :idle,
       buffer: [],
       pending: [],
@@ -71,6 +92,10 @@ defmodule VoiceAssistant.Call do
       idle_timer: nil,
       stt_provider: Keyword.fetch!(stt, :provider),
       stt_settings: stt,
+      llm_provider: Keyword.get(llm, :provider),
+      llm_settings: llm,
+      tts_provider: Keyword.get(tts, :provider),
+      tts_settings: tts,
       stt: nil,
       stt_tag: nil
     }
@@ -89,7 +114,14 @@ defmodule VoiceAssistant.Call do
 
   @impl true
   def handle_cast({:audio, frame}, state), do: {:noreply, frame(state, frame)}
-  def handle_cast(:close, state), do: {:stop, :normal, stop_stage(state)}
+
+  def handle_cast({:text, text}, state) do
+    state = if state.state in [:thinking, :speaking], do: interrupt(state, :text), else: state
+    {:noreply, text_turn(state, text)}
+  end
+
+  def handle_cast(:close, state),
+    do: {:stop, :normal, state |> cancel_utterance() |> stop_stage()}
 
   @impl true
   def handle_info({:utterance_audio, ref, frame}, %{utterance: ref} = state) do
@@ -102,25 +134,20 @@ defmodule VoiceAssistant.Call do
     {:noreply, state}
   end
 
-  def handle_info({:utterance_done, ref}, %{utterance: ref} = state) do
-    state =
-      state
-      |> Map.put(:state, :listening)
-      |> Map.put(:utterance, nil)
-      |> Map.put(:utterance_pid, nil)
-      |> notify_state()
-      |> arm_idle()
+  def handle_info({:utterance_done, ref}, %{utterance: ref} = state),
+    do: {:noreply, turn_over(state)}
 
-    ms = first_audio_ms(state)
-
-    state = log(state, "timing", if(ms, do: "#{ms} ms to first audio", else: "no first audio"))
-
-    send(state.socket, {:voice, {:timing, ms}})
-    {:noreply, state}
-  end
+  # What the reply's stages report as they go (PIPE-3, LOG-1): each of the
+  # model's deltas, each clause the reply was cut into, the text of a clause
+  # that was spoken together with the audio it produced, a tool call the model
+  # asked for, and a stage over its budget (LAT-4). The reply's text reaches
+  # the page (LOG-7).
+  def handle_info({:utterance_reply, ref, event}, %{utterance: ref} = state),
+    do: {:noreply, reply(state, event)}
 
   def handle_info({:utterance_audio, _ref, _frame}, state), do: {:noreply, state}
   def handle_info({:utterance_done, _ref}, state), do: {:noreply, state}
+  def handle_info({:utterance_reply, _ref, _event}, state), do: {:noreply, state}
 
   def handle_info(:idle_timeout, state) do
     if state.state == :idle do
@@ -143,11 +170,18 @@ defmodule VoiceAssistant.Call do
 
   def handle_info({tag, {:final, text}}, %{stt_tag: tag} = state) do
     notify(state, {:final, %{transcript: text}})
-    {:noreply, log(%{state | stt: nil, stt_tag: nil}, "stt", "final #{inspect(text)}")}
+    state = log(%{state | stt: nil, stt_tag: nil}, "stt", "final #{inspect(text)}")
+    state = measure_stt(state)
+
+    # The turn's transcript is what starts the reply (PIPE-9); a call with
+    # nothing to answer with — no reply stage — is over with this turn.
+    {:noreply, if(state.utterance_pid, do: ask(state, text), else: turn_over(state))}
   end
 
   # What the stage asked its vendor, and with how much audio (LOG-1).
   def handle_info({tag, {:request, %{kind: kind, audio_ms: ms}}}, %{stt_tag: tag} = state) do
+    # The final request is what the stage's own budget is measured from (LAT-4).
+    state = if kind == :final, do: stamp(state, :stt_request_at), else: state
     {:noreply, log(state, "stt", "#{kind} request, #{ms} ms of audio")}
   end
 
@@ -156,8 +190,12 @@ defmodule VoiceAssistant.Call do
   # call, invisibly, which is how one failure becomes a rate limit (PROV-7,
   # PROV-9, PIPE-6).
   def handle_info({tag, {:error, reason}}, %{stt_tag: tag} = state) do
+    state = state |> stop_stage() |> log("error", inspect(reason))
     notify(state, {:error, reason})
-    {:noreply, state |> stop_stage() |> log("error", inspect(reason))}
+
+    # A turn that was waiting for this stage's final has nothing to answer
+    # with now: the assistant says the stage failed (PIPE-7).
+    {:noreply, if(state.state == :thinking, do: say_stage_failed(state), else: state)}
   end
 
   def handle_info(_other, state), do: {:noreply, state}
@@ -246,39 +284,136 @@ defmodule VoiceAssistant.Call do
   end
 
   defp end_of_speech(state) do
-    audio = state.buffer |> Enum.reverse() |> IO.iodata_to_binary()
+    cond do
+      # A call that runs no speech to text has nothing to answer speech with
+      # (LAB-1): it stays where it is.
+      :stt not in state.stages ->
+        %{state | buffer: []}
 
-    state =
-      state
-      |> Map.put(:buffer, [])
-      |> Map.put(:state, :thinking)
-      |> stamp(:speech_end_at)
+      # The stage that would have transcribed the utterance failed: the
+      # assistant says so rather than the call entering a turn that cannot end
+      # (PIPE-7).
+      state.stt == nil ->
+        state |> enter_turn() |> say_stage_failed()
 
-    {:ok, pid, ref} =
-      Utterance.start(state.sup,
-        call: self(),
-        audio: audio,
-        sample_rate: state.sample_rate,
-        frame_ms: state.frame_ms
-      )
+      true ->
+        state
+        |> enter_turn()
+        |> start_reply()
+        |> close_stage()
+    end
+  end
 
+  defp enter_turn(state) do
     state
-    |> close_stage()
-    |> Map.put(:utterance, ref)
-    |> Map.put(:utterance_pid, pid)
+    |> Map.merge(%{buffer: [], state: :thinking})
+    |> stamp(:speech_end_at)
+    |> Map.update!(:turn, &(&1 + 1))
     |> notify_state()
   end
 
+  # PIPE-2: one utterance, from the end of the speech to the end of its audio,
+  # running the reply's stages as children of its own process (PIPE-6).
+  defp start_reply(state) do
+    if reply_stages?(state) do
+      {:ok, pid, ref} = start_utterance(state, [])
+      %{state | utterance: ref, utterance_pid: pid}
+    else
+      state
+    end
+  end
+
+  # LAB-3: a turn that starts from text has no speech to detect and nothing to
+  # transcribe, so the text is the turn's transcript. The turn's start is
+  # stamped like the end of speech, which is what the time to its first audio
+  # is measured from (TURN-3).
+  defp text_turn(state, text) do
+    if reply_stages?(state) do
+      state = enter_turn(state)
+      {:ok, pid, ref} = start_utterance(state, transcript: text)
+      %{state | utterance: ref, utterance_pid: pid}
+    else
+      state
+    end
+  end
+
+  defp reply_stages?(state), do: Enum.any?(state.stages, &(&1 in [:llm, :tts]))
+
+  defp start_utterance(state, opts) do
+    # A line with no model in it runs synthesis alone: `:say` is the failure
+    # line, and a turn made of it opens no vendor but the voice's (PIPE-7).
+    stages = if opts[:say], do: [:tts], else: state.stages
+
+    Utterance.start(
+      state.sup,
+      [
+        call: self(),
+        stages: stages,
+        voice: state.voice,
+        frame_ms: state.frame_ms,
+        llm: state.llm_settings,
+        tts: state.tts_settings
+      ] ++ opts
+    )
+  end
+
+  defp ask(state, text) do
+    Utterance.ask(state.utterance_pid, text)
+    state
+  end
+
+  # PIPE-7: the assistant says the stage failed. An utterance still waiting for
+  # a transcript that will not come is cancelled first, and the line is spoken
+  # through synthesis when the call has one; a call without one says nothing
+  # and is listening again.
+  defp say_stage_failed(state) do
+    state = cancel_utterance(state)
+
+    if :tts in state.stages do
+      {:ok, pid, ref} = start_utterance(state, say: Pipeline.stage_failed_text(state.voice))
+      %{state | utterance: ref, utterance_pid: pid}
+    else
+      turn_over(state)
+    end
+  end
+
+  defp cancel_utterance(state) do
+    if state.utterance_pid, do: DynamicSupervisor.terminate_child(state.sup, state.utterance_pid)
+    %{state | utterance: nil, utterance_pid: nil}
+  end
+
+  # A turn is over: the call is listening again, and the time to its first
+  # audio is measured from the end of the speech (TURN-3).
+  defp turn_over(state) do
+    if state.state in [:thinking, :speaking] do
+      state =
+        state
+        |> Map.merge(%{state: :listening, utterance: nil, utterance_pid: nil})
+        |> notify_state()
+        |> arm_idle()
+
+      ms = first_audio_ms(state)
+      state = log(state, "timing", if(ms, do: "#{ms} ms to first audio", else: "no first audio"))
+
+      send(state.socket, {:voice, {:timing, ms}})
+      state
+    else
+      state
+    end
+  end
+
+  # PIPE-6: the utterance's process goes, and the model's and synthesis's
+  # streams are children of it, so a barge-in closes both rather than leaving
+  # one to be read later.
   defp interrupt(state, reason) do
     state = log(state, "barge_in", "spoken over while #{state.state}")
-
-    if state.utterance_pid, do: DynamicSupervisor.terminate_child(state.sup, state.utterance_pid)
+    state = cancel_utterance(state)
 
     if state.state == :speaking, do: notify(state, {:interrupted, %{reason: reason}})
 
     state
     |> stop_stage()
-    |> Map.merge(%{utterance: nil, utterance_pid: nil, buffer: []})
+    |> Map.put(:buffer, [])
   end
 
   ## the speech-to-text stage
@@ -288,6 +423,17 @@ defmodule VoiceAssistant.Call do
   # cannot be opened at all — no key, say — is reported and the call carries on
   # without one (PROV-7, PIPE-7).
   defp open_stage(state) do
+    # LAB-1: a stage the call does not run is never opened and never asked
+    # anything — the audio of a call with no speech to text is detected and
+    # dropped.
+    if :stt in state.stages do
+      open_stt(state)
+    else
+      state
+    end
+  end
+
+  defp open_stt(state) do
     tag = make_ref()
 
     case STT.open(state.stt_provider, self(), tag, state.stt_settings) do
@@ -325,6 +471,54 @@ defmodule VoiceAssistant.Call do
   defp stop_stage(%{stt: stt} = state) do
     STT.stop(stt)
     %{state | stt: nil, stt_tag: nil}
+  end
+
+  ## the reply's events
+
+  defp reply(state, {:delta, text}) do
+    notify(state, {:reply, %{text: text}})
+    log(state, "reply", inspect(text))
+  end
+
+  defp reply(state, {:clause, text}), do: log(state, "clause", inspect(text))
+
+  defp reply(state, {:spoken, text, bytes}),
+    do: log(state, "tts", "spoken #{inspect(text)}, #{bytes} bytes")
+
+  defp reply(state, {:tool_call, call}) do
+    notify(state, {:tool, %{name: call.name, arguments: call.arguments}})
+    log(state, "tool", "call #{call.name}")
+  end
+
+  # LAT-4: a stage that took longer than its own budget is measured and logged,
+  # and nothing else happens — a stage over its budget is what the call wanted
+  # to know, not a failure.
+  defp reply(state, {:stage, stage, ms}) do
+    case Pipeline.violation(stage, state.turn, ms, state.voice) do
+      {:over, text} ->
+        Logger.warning(text)
+        log(state, "violation", text)
+
+      :ok ->
+        state
+    end
+  end
+
+  defp reply(state, {:error, reason}) do
+    notify(state, {:error, reason})
+    log(state, "error", inspect(reason))
+  end
+
+  defp reply(state, {:done, _reason}), do: state
+  defp reply(state, _event), do: state
+
+  # What the speech-to-text stage's final request took: from asking to the
+  # final hypothesis it produced (LAT-4).
+  defp measure_stt(state) do
+    case state.stamps[:stt_request_at] do
+      nil -> state
+      at -> reply(state, {:stage, :stt, now() - at})
+    end
   end
 
   ## bookkeeping

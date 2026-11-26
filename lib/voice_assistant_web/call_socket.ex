@@ -86,6 +86,14 @@ defmodule VoiceAssistantWeb.CallSocket do
     do: %{type: "partial", transcript: transcript}
 
   defp encode({:final, %{transcript: transcript}}), do: %{type: "final", transcript: transcript}
+
+  # The assistant's reply, a delta at a time (XPORT-4, LOG-7): the page appends
+  # it to the conversation, where no log line goes.
+  defp encode({:reply, %{text: text}}), do: %{type: "reply", text: text}
+
+  defp encode({:tool, %{name: name, arguments: arguments}}),
+    do: %{type: "tool", name: name, arguments: arguments}
+
   defp encode({:interrupted, %{reason: reason}}), do: %{type: "interrupted", reason: reason}
   defp encode({:timing, first_audio_ms}), do: %{type: "timing", first_audio_ms: first_audio_ms}
   defp encode({:call_end, reason}), do: %{type: "call_end", reason: to_string(reason)}

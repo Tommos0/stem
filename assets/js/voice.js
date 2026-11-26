@@ -41,8 +41,48 @@ export function mountCall() {
         "badge-ghost")
   }
 
-  const log = (line) => {
-    transcriptEl.textContent = line
+  // The conversation pane (LOG-7): the user's turns and the assistant's reply,
+  // and nothing else. A turn is one line, rewritten as it grows — a hypothesis
+  // while you speak, the reply as its deltas arrive — and closed when the next
+  // turn starts. No log line goes here: the call's own log has its own pane
+  // below (LOG-5), and the page's notices are not the conversation either.
+  let turns = []
+  let openTurn = null
+
+  const renderTurns = () => {
+    if (!transcriptEl) return
+    const lines = turns.map((turn) => `${turn.who}: ${turn.text}`)
+    if (openTurn) lines.push(`${openTurn.who}: ${openTurn.text}`)
+    transcriptEl.textContent = lines.join("\n")
+  }
+
+  const showTurn = (who, text) => {
+    if (openTurn && openTurn.who === who) {
+      openTurn.text = text
+    } else {
+      if (openTurn) turns.push(openTurn)
+      openTurn = {who, text}
+    }
+    renderTurns()
+  }
+
+  // The reply arrives a delta at a time, so its line grows as it is written.
+  const growTurn = (who, text) => {
+    if (openTurn && openTurn.who === who) openTurn.text += text
+    else showTurn(who, text)
+    renderTurns()
+  }
+
+  const closeTurn = () => {
+    if (openTurn) turns.push(openTurn)
+    openTurn = null
+    renderTurns()
+  }
+
+  const clearTurns = () => {
+    turns = []
+    openTurn = null
+    renderTurns()
   }
 
   // The call's own log, as the server sends it (LOG-5, LOG-6): one line per
@@ -53,10 +93,22 @@ export function mountCall() {
 
   const appendLog = (message) => {
     if (!logEl) return
-    logLines.push(`${message.at} ms  ${message.kind}  ${message.text}`)
+    const line =
+      message.at === null
+        ? `     ${message.kind}  ${message.text}`
+        : `${message.at} ms  ${message.kind}  ${message.text}`
+    logLines.push(line)
     if (logLines.length > LOG_LINES) logLines = logLines.slice(-LOG_LINES)
     logEl.textContent = logLines.join("\n")
     logEl.scrollTop = logEl.scrollHeight
+  }
+
+  // A notice from the page itself — the microphone it could not open, the
+  // socket that closed — which is neither the conversation (LOG-7) nor an event
+  // of the call's. It goes to the log pane, marked as the page's own, and never
+  // to the conversation.
+  const notice = (text) => {
+    appendLog({at: null, kind: "page", text})
   }
 
   const stopPlayback = () => {
@@ -108,7 +160,7 @@ export function mountCall() {
       case "started":
         logLines = []
         if (logEl) logEl.textContent = ""
-        log("")
+        clearTurns()
         break
       case "log":
         appendLog(message)
@@ -119,20 +171,24 @@ export function mountCall() {
         break
       case "interrupted":
         stopPlayback()
-        log("(interrupted)")
+        closeTurn()
         break
       case "partial":
-        log(message.transcript ? `you: ${message.transcript}…` : "")
+        showTurn("you", message.transcript ? `${message.transcript}…` : "…")
         break
       case "final":
-        log(message.transcript ? `you: ${message.transcript}` : "you: (speaking)")
+        showTurn("you", message.transcript || "(speaking)")
+        closeTurn()
+        break
+      case "reply":
+        growTurn("assistant", message.text)
         break
       case "timing":
         timingEl.textContent =
           message.first_audio_ms === null ? "" : `${message.first_audio_ms} ms to first audio`
         break
       case "error":
-        log(`error: ${message.error}`)
+        notice(`error: ${message.error}`)
         break
       default:
         break
@@ -153,7 +209,7 @@ export function mountCall() {
     ].join("; ")
 
   const cannotCapture = async (what) => {
-    log(`cannot capture audio: ${what} — ${capabilities()}`)
+    notice(`cannot capture audio: ${what} — ${capabilities()}`)
     await stop()
   }
 
@@ -221,7 +277,7 @@ export function mountCall() {
     ws.onopen = () => ws.send(JSON.stringify({type: "start"}))
     ws.onmessage = onMessage
     ws.onclose = () => {
-      log("(socket closed)")
+      notice("(socket closed)")
       setState("idle")
     }
 
@@ -256,7 +312,7 @@ export function mountCall() {
       if (running) await stop()
       else await start()
     } catch (error) {
-      log(`error: ${error.message}`)
+      notice(`error: ${error.message}`)
       await stop()
     }
   })

@@ -69,7 +69,47 @@ config :voice_assistant, :voice,
   pre_roll_ms: 300,
   min_utterance_ms: 240,
   # How many lines of a call's log the page keeps (LOG-6).
-  call_log_lines: 500
+  call_log_lines: 500,
+  # What the assistant is told it is, which is the first message of every turn's
+  # request (PIPE-9).
+  system_prompt:
+    "You are a helpful voice assistant. Answer in one or two short sentences, in plain spoken language.",
+  # What the assistant says when a stage failed (PIPE-7).
+  stage_failed_text: "Sorry, something went wrong. Please say that again.",
+  # The length a sentence is allowed to run before a clause is cut out of it at
+  # its last comma, or at a word boundary when it has no comma (PIPE-4).
+  #
+  # This is a latency parameter, not a style one: the first clause is what LAT-1
+  # waits for, and a sentence is not finished until it is finished. Measured
+  # live against OpenRouter and Groq (see the parent chat's probe): the model's
+  # first token came 671 ms after the request, its first sentence — 110
+  # characters — was complete 2.15 s in, and the first audio frame of that
+  # sentence's clause followed at 2.26 s. Groq synthesized that sentence's
+  # 7.52 s of audio in ~1.58 s, about 4.8x playback.
+  #
+  # 30 characters is chosen from those numbers:
+  #
+  #   * it is about a quarter of that sentence, so the first audio waits for
+  #     ~30 characters of the model's writing (~0.4 s at the measured rate)
+  #     rather than for the whole sentence's ~1.5 s;
+  #   * it is a phrase, not a word — long enough to be spoken on its own;
+  #   * and the stage is answered with a clause's whole audio before the next
+  #     clause's first frame, so the silence between two clauses is that
+  #     clause's synthesis: ~2.0 s of speech here, synthesized in ~0.43 s at
+  #     the measured rate, inside LAT-3's 500 ms. A longer clause would not be
+  #     (40 characters would be ~0.58 s).
+  clause_max_chars: 30,
+  # The longest silence allowed between two clauses of one reply (LAT-3).
+  clause_gap_ms: 500,
+  # Each stage's own budget, for LAT-4. The spec's `## Configuration` section
+  # names these three and says each is "configuration with the defaults above",
+  # but no number is stated above them — LAT-1's 800 ms is the whole path's
+  # first audio, not one stage's — so none is set here, and a stage with no
+  # budget is not a stage that can be over one. Setting them is the user's, with
+  # the spec updated in the same change.
+  stt_budget_ms: nil,
+  llm_budget_ms: nil,
+  tts_budget_ms: nil
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
