@@ -123,6 +123,10 @@ export function mountLab() {
     renderLines()
   }
 
+  // The thread of frames is dropped when the reply is stopped — a barge-in, the
+  // page's own stop — and not when a turn ends (XPORT-10): what is queued is
+  // the lead the server wrote the frames with, and playing it out is what makes
+  // a reply's audio continuous.
   const stopPlayback = () => {
     for (const source of sources) {
       try {
@@ -135,9 +139,12 @@ export function mountLab() {
     nextPlayTime = 0
   }
 
-  // Audio out (XPORT-3, LAB-4): the frame is 16 kHz PCM16 and the buffer is
-  // built at that rate, so the context resamples it to the device's rather than
-  // the page playing it at a rate it was not recorded at.
+  // Audio out (XPORT-3, LAB-4, XPORT-10): the frame is 16 kHz PCM16 and the
+  // buffer is built at that rate, so the context resamples it to the device's
+  // rather than the page playing it at a rate it was not recorded at. A frame
+  // is scheduled where the one before it ended, so frames the server wrote a
+  // frame interval apart land back to back, and the schedule falls back on the
+  // clock only when they have fallen behind it (XPORT-9).
   const play = (buffer) => {
     if (!ctx) return
     const pcm = new Int16Array(buffer)
@@ -150,6 +157,9 @@ export function mountLab() {
     source.connect(player || ctx.destination)
     source.onended = () => {
       sources = sources.filter((s) => s !== source)
+      // Every frame has played: the thread is over, and the next run of them —
+      // the next clause of the reply — starts its own at the clock.
+      if (sources.length === 0) nextPlayTime = 0
     }
 
     const now = ctx.currentTime
@@ -184,7 +194,6 @@ export function mountLab() {
         break
       case "state":
         setState(message.state)
-        if (message.state !== "speaking") stopPlayback()
         break
       case "partial":
         pushLine(`you: ${message.transcript ? `${message.transcript}…` : "…"}`)

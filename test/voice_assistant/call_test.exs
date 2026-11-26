@@ -356,6 +356,37 @@ defmodule VoiceAssistant.CallTest do
     assert gap < budget, "the longest silence between two clauses was #{gap} ms"
   end
 
+  # XPORT-9: the frames of a clause leave the socket at the rate they play. A
+  # run begins with `:playout_lead_ms` of them at once — the lead the page plays
+  # from — and behind that one frame interval apart, against the frame's own
+  # deadline rather than the moment its timer fired, so the run takes the length
+  # of the audio and not a millisecond more for every timer that fired late.
+  test "the frames of a clause leave the socket at the rate they play (XPORT-9)" do
+    {id, _pid} = start_call(llm: [deltas: ["One."]], tts: [audio: TestAudio.tone(1_000)])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    times = frame_times([], 500)
+    frame_ms = Keyword.get(voice_settings(), :frame_ms, 20)
+    lead = Keyword.get(voice_settings(), :playout_lead_ms, 60)
+
+    assert length(times) >= div(1_000, frame_ms),
+           "a second of audio should be #{div(1_000, frame_ms)} frames"
+
+    # The run's lead: the frames a lead covers are due before they are written,
+    # so they go out together and the page has the lead in hand to play from.
+    assert Enum.at(times, 1) - hd(times) <= div(frame_ms, 2),
+           "the run did not begin with its lead"
+
+    # A second of audio written against its own deadlines: the audio's length,
+    # less the lead, and no more than a frame of lateness at the end of it.
+    span = List.last(times) - hd(times)
+
+    assert span <= length(times) * frame_ms - div(lead, 2),
+           "a second of audio took #{span} ms to write out"
+  end
+
   # PIPE-2, PIPE-6: the turn runs in a process of its own, and a barge-in takes
   # it and the stages under it with it — the reply stops where it was, and
   # nothing asks a vendor for the clause after the one in flight.

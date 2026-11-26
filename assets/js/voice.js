@@ -111,6 +111,10 @@ export function mountCall() {
     appendLog({at: null, kind: "page", text})
   }
 
+  // The thread of frames is dropped when the reply is stopped — a barge-in
+  // (TURN-4), the page's own stop — and not when a turn ends (XPORT-10): what
+  // is queued is the lead the server wrote the frames with, and playing it out
+  // is what makes a reply's audio continuous.
   const stopPlayback = () => {
     for (const source of sources) {
       try {
@@ -123,6 +127,11 @@ export function mountCall() {
     nextPlayTime = 0
   }
 
+  // Audio out (XPORT-3, XPORT-10): a frame is scheduled where the one before it
+  // ended, so frames the server wrote a frame interval apart land back to back,
+  // and the schedule falls back on the clock only when they have fallen behind
+  // it — a gap between two frames is then what a server writing them too slowly
+  // sounds like (XPORT-9).
   const play = (buffer) => {
     const pcm = new Int16Array(buffer)
     const audio = ctx.createBuffer(1, pcm.length, SAMPLE_RATE)
@@ -134,6 +143,9 @@ export function mountCall() {
     source.connect(ctx.destination)
     source.onended = () => {
       sources = sources.filter((s) => s !== source)
+      // Every frame has played: the thread is over, and the next run of them —
+      // the next clause of the reply — starts its own at the clock.
+      if (sources.length === 0) nextPlayTime = 0
     }
 
     const now = ctx.currentTime
@@ -167,7 +179,6 @@ export function mountCall() {
         break
       case "state":
         setState(message.state)
-        if (message.state !== "speaking") stopPlayback()
         break
       case "interrupted":
         stopPlayback()

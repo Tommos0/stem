@@ -14,6 +14,12 @@ the simpler thing: `getUserMedia` with echo cancellation, WebAudio resampling to
 else is a JSON text frame, so a frame's kind is its opcode and never a field
 someone forgot to set.
 
+The outbound direction has one more thing to get right, and it is not latency:
+the frames of a reply have to be written at the rate a speaker plays them, with
+a little lead in hand (`XPORT-9`, `XPORT-10`). A stream written a few percent
+slowly is one the page can only keep up with by putting a gap in it, and a voice
+with a gap every few frames is heard as a crackle rather than as a loss.
+
 ## Requirements
 
 - **XPORT-1** A call is one WebSocket, opened with the user's session and the
@@ -34,17 +40,31 @@ someone forgot to set.
   suppression enabled, and resamples to the format of XPORT-2 before sending.
 - **XPORT-8** A frame that is not valid for its kind is refused without closing
   the socket when the call can continue, and the refusal is logged.
+- **XPORT-9** The frames of a reply are written at the rate they play: each is
+  written one frame interval after the deadline of the frame before it, and a
+  timer that fires late does not move that deadline later. A run of audio starts
+  `:playout_lead_ms` behind its deadline, so its first frames go out at once.
+- **XPORT-10** The page plays the frames of a reply back to back, each scheduled
+  where the one before it ended, and falls back on the clock only when they have
+  fallen behind it. What the page has queued is discarded when the reply is
+  interrupted (`specs/turn-taking.md`, TURN-4), and not when a turn ends.
 
 ## Configuration
 
 - `:stt_sample_rate` — 16000 (XPORT-2)
 - `:max_frame_ms` — 100 (XPORT-2)
+- `:playout_lead_ms` — 60 (XPORT-9), the lead a run of audio is written with:
+  more than the jitter one frame interval carries and inside
+  `:barge_in_silence_ms` (LAT-2), so a reply is continuous without a barge-in
+  being late to go quiet.
 
 ## Out of scope
 
 - WebRTC, Opus, and any codec other than uncompressed PCM.
-- A jitter buffer or packet-loss concealment: the transport is a reliable
-  ordered stream, so neither has anything to do.
+- A jitter buffer for the network: the transport is a reliable ordered stream,
+  so reordering and packet loss have nothing to conceal. The jitter a frame
+  interval carries is the timer's and not the network's, and `:playout_lead_ms`
+  (XPORT-9) is what absorbs it.
 - More than one concurrent speaker on a call.
 - Telephony (SIP, PSTN).
 
@@ -53,9 +73,17 @@ someone forgot to set.
 Nothing is stored: audio exists in memory for the length of an utterance, and is
 never written to disk (`specs/conversation.md`, CONV-6).
 
+## Implementation
+
+- `lib/voice_assistant/utterance.ex` — the frames written at the rate they play,
+  and the lead a run of them begins with (XPORT-9)
+- `assets/js/voice.js`, `assets/js/lab.js` — the page's playout (XPORT-10)
+
 ## Tests
 
 - `test/voice_assistant_web/call_socket_test.exs` (XPORT-1, XPORT-3, XPORT-4, XPORT-8) — the socket is mounted at the path the client dials and answers the transport's `connect/1`; a `start` message opens a call; outbound audio returns as a binary frame and control events as JSON text, among them a partial transcript and a final; a frame that is not valid for its kind is refused without closing the socket.
+- `test/voice_assistant/call_test.exs` (XPORT-9) — the frames of a clause leave the socket at the rate they play: a run begins with `:playout_lead_ms` of them written at once, the rest behind them a frame interval apart, and a second of audio is written out in the second it plays rather than a millisecond more for every timer that fired late.
+- No test: XPORT-10 — the page's playout is the browser's, and testing it needs a browser (XPORT-7).
 - `test/voice_assistant/audio_test.exs` (XPORT-2) — the PCM16 16 kHz framing, 640 bytes for 20 ms and 3200 for the 100 ms cap.
 - No test: XPORT-5 — a binary frame carries no call id at all (XPORT-2), so a socket has only the call it started and there is no wire form yet for a frame addressed elsewhere; it is decided with the session work (XPORT-1, `specs/auth.md`).
 - No test: XPORT-6 — the page carrying the controls is a plain controller page, not a LiveView (`test/voice_assistant_web/controllers/page_controller_test.exs`), so there is nothing to keep silent yet.

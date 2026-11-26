@@ -79,6 +79,7 @@ defmodule VoiceAssistant.Call do
       socket: Keyword.fetch!(opts, :socket),
       sample_rate: Keyword.get(settings, :sample_rate, 16_000),
       frame_ms: Keyword.get(settings, :frame_ms, 20),
+      playout_lead_ms: Keyword.get(settings, :playout_lead_ms, 60),
       idle_timeout_ms: Keyword.get(settings, :idle_timeout_ms, 120_000),
       vad: VAD.new(Keyword.get(settings, :vad, [])),
       started_at: now(),
@@ -358,6 +359,7 @@ defmodule VoiceAssistant.Call do
         stages: stages,
         voice: state.voice,
         frame_ms: state.frame_ms,
+        playout_lead_ms: state.playout_lead_ms,
         llm: state.llm_settings,
         tts: state.tts_settings,
         tool_settings: state.tool_settings

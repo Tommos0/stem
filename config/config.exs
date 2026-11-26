@@ -61,6 +61,10 @@ config :phoenix, :json_library, Jason
 config :voice_assistant, :voice,
   sample_rate: 16_000,
   frame_ms: 20,
+  # The lead a run of outbound frames is written with (XPORT-9): more than the
+  # jitter one frame interval carries, and inside `:barge_in_silence_ms` (LAT-2),
+  # so a reply's audio is continuous without a barge-in being late to go quiet.
+  playout_lead_ms: 60,
   max_frame_ms: 100,
   idle_timeout_ms: 120_000,
   vad: [speech_threshold: 0.045, end_threshold: 0.02, silence_ms: 800, onset_confirm_ms: 120],

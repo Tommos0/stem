@@ -75,6 +75,7 @@ defmodule VoiceAssistant.Utterance do
       llm_settings: Keyword.get(opts, :llm, []),
       tts_settings: Keyword.get(opts, :tts, []),
       frame_ms: Keyword.get(opts, :frame_ms, 20),
+      playout_lead_ms: Keyword.get(opts, :playout_lead_ms, 60),
       tool_settings: Keyword.get(opts, :tool_settings, []),
       # The tools the call offered: the grant was read when the call started and
       # this is what it covered, so the offer is the same for every round of
@@ -489,18 +490,23 @@ defmodule VoiceAssistant.Utterance do
     if state.playing?, do: state, else: pump(state)
   end
 
-  # One frame per frame interval, against a deadline: the first frame of a burst
-  # is written at once — it is the next thing the user hears — and the ones
-  # behind it a frame apart, so the socket carries the reply at the rate it
-  # plays and a barge-in lands mid-clause (LAT-2).
+  # One frame per frame interval, against the frame's own deadline (XPORT-9):
+  # the first frame of a run is the next thing the user hears and goes out at
+  # once, a run's lead ahead of its deadline, and the ones behind it a frame
+  # apart — so the socket carries the reply at the rate it plays and a barge-in
+  # lands mid-clause (LAT-2). The deadline is not moved to the moment a timer
+  # fired: a timer that fires a millisecond late takes that millisecond out of
+  # the wait before the frame behind it instead of adding one to every frame of
+  # the reply, which is what the page hears as a gap in the audio (XPORT-10).
   defp pump(state) do
     case :queue.out(state.frames) do
       {{:value, frame}, frames} ->
         now = now()
-        at = if state.next_at, do: max(state.next_at, now), else: now
+        at = state.next_at || now - state.playout_lead_ms
         send(state.call, {:utterance_audio, state.ref, frame})
-        Process.send_after(self(), :next_frame, max(at + state.frame_ms - now, 0))
-        %{state | frames: frames, playing?: true, next_at: at + state.frame_ms}
+        deadline = at + state.frame_ms
+        Process.send_after(self(), :next_frame, max(deadline - now, 0))
+        %{state | frames: frames, playing?: true, next_at: deadline}
 
       {:empty, _frames} ->
         %{state | playing?: false, next_at: nil}
