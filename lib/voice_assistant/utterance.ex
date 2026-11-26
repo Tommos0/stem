@@ -17,11 +17,16 @@ defmodule VoiceAssistant.Utterance do
   clause is written the moment it arrives, so pacing never delays the reply's
   first audio (LAT-1), and the clauses behind it are written while the model is
   still writing the rest of the reply (PIPE-4).
+
+  A model that asks for a tool rather than answering does not end the turn: the
+  tool the call offered runs — in a process of its own, under this one, with a
+  deadline this process holds rather than waits on (TOOL-1, TOOL-3, TOOL-5) —
+  and the reply goes on with its result in the next request (PIPE-9).
   """
 
   use GenServer, restart: :temporary
 
-  alias VoiceAssistant.{Chat.LLM, Pipeline, Speech.TTS}
+  alias VoiceAssistant.{Chat.LLM, Pipeline, Speech.TTS, Tools}
 
   @doc """
   Starts an utterance under `supervisor`, answering with its pid and the
@@ -30,8 +35,10 @@ defmodule VoiceAssistant.Utterance do
   Options: `:call` (the pid to report to), `:transcript` (the final transcript,
   when it is already in hand), `:stages` (the stages the call runs — this
   process runs the `:llm` and `:tts` of them), `:llm` and `:tts` (each stage's
-  settings, provider included), :voice` (the call's voice settings), `:say` (a line to speak with no model in
-  it) and `:frame_ms` (the frame interval the audio is written at).
+  settings, provider included), `:voice` (the call's voice settings),
+  `:tool_settings` (the tools and the grant the call read when it started,
+  TOOL-1, TOOL-2), `:say` (a line to speak with no model in it) and `:frame_ms`
+  (the frame interval the audio is written at).
   """
   @spec start(Supervisor.supervisor(), keyword()) :: {:ok, pid(), reference()} | {:error, term()}
   def start(supervisor, opts) do
@@ -68,6 +75,14 @@ defmodule VoiceAssistant.Utterance do
       llm_settings: Keyword.get(opts, :llm, []),
       tts_settings: Keyword.get(opts, :tts, []),
       frame_ms: Keyword.get(opts, :frame_ms, 20),
+      tool_settings: Keyword.get(opts, :tool_settings, []),
+      # The tools the call offered: the grant was read when the call started and
+      # this is what it covered, so the offer is the same for every round of
+      # every turn of the call (TOOL-2).
+      tools: Tools.granted(Keyword.get(opts, :tool_settings, [])),
+      messages: nil,
+      tool_calls: [],
+      tool: nil,
       llm: nil,
       tts: nil,
       failure: nil,
@@ -146,18 +161,34 @@ defmodule VoiceAssistant.Utterance do
     end
   end
 
+  # The turn's first request is the prompt and the transcript (PIPE-9); every
+  # request after it is that and the tool results the round has gathered, which
+  # is what the model is asked with when it asked for a tool.
   defp open_model(state) do
-    messages = Pipeline.messages(state.transcript, state.voice)
+    messages = state.messages || Pipeline.messages(state.transcript, state.voice)
 
     case LLM.open(
            state.llm_settings[:provider],
            self(),
            state.llm_tag,
            messages,
-           state.llm_settings
+           request_settings(state)
          ) do
-      {:ok, llm} -> state |> Map.put(:llm, llm) |> Map.put(:llm_at, now())
-      {:error, message} -> fail(%{state | llm: nil}, {:llm, message})
+      {:ok, llm} ->
+        %{state | messages: messages, llm: llm, llm_at: now(), llm_done?: false, tool_calls: []}
+
+      {:error, message} ->
+        fail(%{state | llm: nil}, {:llm, message})
+    end
+  end
+
+  # The tools the request offers, in the shape a vendor's request carries them
+  # (TOOL-1): the ones the call's grant covered, and none at all for a call that
+  # granted nothing.
+  defp request_settings(state) do
+    case Tools.schemas(state.tools) do
+      [] -> state.llm_settings
+      schemas -> Keyword.put(state.llm_settings, :tools, schemas)
     end
   end
 
@@ -192,6 +223,16 @@ defmodule VoiceAssistant.Utterance do
     reply_return(state)
   end
 
+  # The tool the turn started answered inside its deadline (TOOL-1): its result
+  # is what the model is asked with next (PIPE-9).
+  def handle_info({:tool_done, ref, result}, %{tool: %{ref: ref}} = state),
+    do: reply_return(tool_answered(state, result))
+
+  # The deadline of TOOL-5: the tool is stopped, the model is told it timed out,
+  # and the user is told so in speech rather than left in silence.
+  def handle_info({:tool_timeout, ref}, %{tool: %{ref: ref}} = state),
+    do: reply_return(tool_timed_out(state))
+
   def handle_info(:next_frame, state), do: reply_return(pump(state))
 
   def handle_info({:EXIT, _pid, _reason}, state), do: reply_return(state)
@@ -204,6 +245,7 @@ defmodule VoiceAssistant.Utterance do
     # request in flight — rather than losing that race to this process's exit.
     stop_stream(state.llm, &LLM.stop/1)
     stop_stream(state.tts, &TTS.stop/1)
+    stop_tool(state)
     :ok
   end
 
@@ -231,22 +273,149 @@ defmodule VoiceAssistant.Utterance do
     state
   end
 
+  # A tool call is the round's output, so it is what the model's own budget is
+  # measured to (LAT-4), the call logs it (LOG-1), and the round runs it when
+  # the stream ends asking for one (TOOL-1).
   defp tool_call(state, call) do
+    state = measure(state, :llm)
     notify(state, {:tool_call, call})
-    state
+    %{state | tool_calls: state.tool_calls ++ [call]}
   end
 
   defp model_done(state, reason) do
-    # The last clause of a reply is whatever is left when the stream ends: a
-    # sentence the model finished writing has been cut and spoken already.
     notify(state, {:done, reason})
-    state = %{state | llm_done?: true}
 
-    case String.trim(state.tail) do
-      "" -> %{state | tail: ""}
-      last -> clause(%{state | tail: ""}, last)
+    case {reason, state.tool_calls} do
+      # The model is asking for tools rather than answering (PROV-4): the reply
+      # is not over, its tail is still held back, and the turn runs the tools
+      # and asks again with their results (TOOL-1, PIPE-9).
+      {:tool_calls, [_ | _] = calls} ->
+        state
+        |> Map.merge(%{llm_done?: false, tool_calls: []})
+        |> run_tools(calls)
+
+      # A call the model named without ending the round for one is logged and
+      # not run: the vendor's own signal for "run this" is the reason its stream
+      # ends with (PROV-4).
+      _none ->
+        state = %{state | llm_done?: true, tool_calls: []}
+
+        # The last clause of a reply is whatever is left when the stream ends: a
+        # sentence the model finished writing has been cut and spoken already.
+        case String.trim(state.tail) do
+          "" -> %{state | tail: ""}
+          last -> clause(%{state | tail: ""}, last)
+        end
     end
   end
+
+  ## the tools the model asks for
+
+  # TOOL-1, TOOL-3: one at a time, in the order the model named them. A tool the
+  # call did not offer is answered as unavailable and is never run — the offer
+  # the call made is the only place a name is looked up in.
+  defp run_tools(state, [call | rest]) do
+    state = %{state | tool_calls: rest}
+
+    case Tools.find(state.tools, call.name) do
+      {:ok, tool} ->
+        start_tool(state, call, tool)
+
+      :error ->
+        # Nothing ran, so nothing took any time.
+        state
+        |> answer(call, Pipeline.tool_unavailable(call.name), 0)
+        |> next_tool()
+    end
+  end
+
+  # Every result of the round is in hand: the model is asked again with them,
+  # which is where the reply the user hears comes from (PIPE-9).
+  defp next_tool(state) do
+    case state.tool_calls do
+      [] -> open_model(state)
+      calls -> run_tools(state, calls)
+    end
+  end
+
+  # The tool runs in a process of its own, under this utterance, so a barge-in
+  # takes it with the turn (PIPE-6). Its deadline is a timer here rather than an
+  # await: nothing on the reply's path may be blocked by a tool (TOOL-5, LAT-2).
+  defp start_tool(state, call, tool) do
+    owner = self()
+    ref = make_ref()
+    settings = state.tool_settings
+
+    {:ok, pid} =
+      Task.start_link(fn ->
+        send(owner, {:tool_done, ref, Tools.run(tool, call.arguments, settings)})
+      end)
+
+    timer = Process.send_after(self(), {:tool_timeout, ref}, Tools.timeout_ms(settings))
+
+    %{state | tool: %{ref: ref, pid: pid, call: call, timer: timer, at: now()}}
+  end
+
+  defp tool_answered(%{tool: tool} = state, result) do
+    state = %{state | tool: nil}
+    cancel_timer(tool.timer)
+    state |> answer(tool.call, result_text(tool.call, result), now() - tool.at) |> next_tool()
+  end
+
+  defp tool_timed_out(%{tool: tool} = state) do
+    Process.exit(tool.pid, :kill)
+    cancel_timer(tool.timer)
+    state = %{state | tool: nil}
+    ms = now() - tool.at
+
+    state
+    |> answer(tool.call, Pipeline.tool_timeout(tool.call, ms), ms)
+    |> speak_timeout()
+    |> next_tool()
+  end
+
+  # A result is what the model is asked with next: the call it made and what it
+  # got, cut to the length the model is given and saying so when it was (TOOL-8,
+  # PIPE-9). The call is told the result and how long the tool took, for its log
+  # (LOG-1) and its own budget check (LAT-4).
+  defp answer(state, call, text, ms) do
+    notify(state, {:tool_result, %{name: call.name, ms: ms, result: text}})
+    notify(state, {:stage, :tool, ms})
+
+    limit = Tools.output_limit(state.tool_settings)
+    messages = Pipeline.tool_result(state.messages, call, Pipeline.tool_output(text, limit))
+    %{state | messages: messages}
+  end
+
+  # What a tool has to give the model: what it answered, or — TOOL-3's and
+  # TOOL-5's shape, for a tool that failed — that it has nothing (TOOL-5).
+  defp result_text(_call, {:ok, text}) when is_binary(text), do: text
+  defp result_text(call, {:error, reason}), do: Pipeline.tool_failed(call.name, reason)
+  defp result_text(call, other), do: Pipeline.tool_failed(call.name, other)
+
+  # TOOL-5: the assistant says so in speech rather than leaving the user in
+  # silence while the turn goes on to ask the model again. The line is not a
+  # clause of the reply — it is not the model's text, and nothing is cut from it
+  # — so it is handed to synthesis without joining what has been spoken.
+  defp speak_timeout(%{tts: nil} = state), do: state
+
+  defp speak_timeout(state) do
+    text = Pipeline.tool_timeout_text(state.voice)
+    notify(state, {:clause, text})
+    say(state, text)
+  end
+
+  # A tool in flight goes with the turn it was started for (PIPE-6).
+  defp stop_tool(%{tool: nil} = state), do: state
+
+  defp stop_tool(%{tool: tool} = state) do
+    Process.exit(tool.pid, :kill)
+    cancel_timer(tool.timer)
+    %{state | tool: nil}
+  end
+
+  defp cancel_timer(nil), do: :ok
+  defp cancel_timer(timer), do: Process.cancel_timer(timer)
 
   ## clauses, and the one clause synthesis is working on
 
@@ -292,7 +461,9 @@ defmodule VoiceAssistant.Utterance do
   # when this turn has a voice — and when the failure was not synthesis's own.
   defp fail(state, reason) do
     # Nothing more of the reply is written, and no clause it wrote is still
-    # waiting: what synthesis has already been given is still said.
+    # waiting: what synthesis has already been given is still said. A tool in
+    # flight has nothing to answer any more and is stopped with it.
+    state = stop_tool(state)
     state = %{state | llm_done?: true, failure: nil, speaking?: false, clauses: :queue.new()}
     state = stop_llm_stream(state)
     notify(state, {:error, reason})

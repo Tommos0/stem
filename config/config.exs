@@ -113,6 +113,22 @@ config :voice_assistant, :voice,
   llm_budget_ms: 400,
   tts_budget_ms: 150
 
+# The tools a call offers the model, and the grant that decides which (TOOL-1,
+# TOOL-2). The grant is the authorisation — nothing is approved per call on the
+# audio path (TOOL-4) — so it is read when a call starts, and what a call offers
+# is fixed from then on: a grant changed during a call takes effect at the next.
+#
+# The clock reads the time and touches nothing outside the process, so it is
+# granted to every call. The numbers: a tool call has 5 s before the turn cuts
+# it off and tells the model it timed out (TOOL-5) — longer than the 1500 ms
+# after which a turn owes the user a spoken filler (LAT-5), so a slow tool is
+# covered before it is cut off — and a result is truncated to 4000 characters
+# before the model is given it, with the truncation stated in the text (TOOL-8).
+config :voice_assistant, :tools,
+  granted: ["clock:read"],
+  tool_timeout_ms: 5_000,
+  tool_output_limit: 4_000
+
 # The stage lab (LAB-7): the vendors and models a lab page offers for a stage.
 # The name is what the page shows, the module is what the stage is started with,
 # and a model listed here is one the vendor really serves — a page that offered a

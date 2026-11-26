@@ -53,9 +53,10 @@ defmodule VoiceAssistant.PipelineTest do
              Pipeline.clauses("One. Two.", "One. Two. Three. Four!")
   end
 
-  # PIPE-9: the turn's request carries what the assistant is told it is and the
-  # turn's final transcript, and never a partial.
-  test "a turn's request is the system prompt and the transcript (PIPE-9)" do
+  # PIPE-9: the turn's request carries what the assistant is told it is, the
+  # turn's final transcript and the results of the tools the model asked for,
+  # and never a partial.
+  test "a turn's request is the system prompt, the transcript and what a tool answered (PIPE-9)" do
     assert [%{role: "system", content: system}, %{role: "user", content: "hello"}] =
              Pipeline.messages("hello")
 
@@ -63,6 +64,16 @@ defmodule VoiceAssistant.PipelineTest do
 
     assert [%{role: "system", content: "be brief"}, %{role: "user", content: "hello"}] =
              Pipeline.messages("hello", system_prompt: "be brief")
+
+    # The results of the tools the model asked for are in the request too, after
+    # the call the model made and before anything else it is asked.
+    with_tool =
+      "hello"
+      |> Pipeline.messages()
+      |> Pipeline.tool_result(%{id: "call_1", name: "get_time", arguments: "{}"}, "It is noon.")
+
+    assert Enum.map(with_tool, & &1.role) == ["system", "user", "assistant", "tool"]
+    assert List.last(with_tool).content == "It is noon."
   end
 
   # PIPE-9: what a tool answered is a message of its own, after the call the

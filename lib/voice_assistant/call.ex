@@ -17,7 +17,7 @@ defmodule VoiceAssistant.Call do
 
   use GenServer, restart: :temporary
 
-  alias VoiceAssistant.{CallLog, Pipeline, Providers, Utterance, VAD}
+  alias VoiceAssistant.{CallLog, Pipeline, Providers, Tools, Utterance, VAD}
   alias VoiceAssistant.Speech.STT
 
   @registry VoiceAssistant.CallRegistry
@@ -26,8 +26,9 @@ defmodule VoiceAssistant.Call do
   @doc """
   Starts a call. `opts` are the call's own (`:id`, `:socket`), the `:stages` it
   runs (all of them by default), each stage's settings under `:stt`, `:llm` and
-  `:tts` — for a test that wants a stage of its own — and `:voice` for a
-  setting this call overrides, a budget included (LAT-4).
+  `:tts` — for a test that wants a stage of its own — `:voice` for a setting
+  this call overrides, a budget included (LAT-4), and `:tools` for the tools it
+  offers the model and the grant that decides which (TOOL-1, TOOL-2).
   """
   def start(id, socket, opts \\ []) do
     DynamicSupervisor.start_child(@supervisor, {__MODULE__, [id: id, socket: socket] ++ opts})
@@ -68,6 +69,11 @@ defmodule VoiceAssistant.Call do
     llm = Providers.settings(:llm) |> Keyword.merge(Keyword.get(opts, :llm, []))
     tts = Providers.settings(:tts) |> Keyword.merge(Keyword.get(opts, :tts, []))
 
+    # The grant is read here and nowhere else: what this call offers the model is
+    # what the user had granted when it started, for the whole of the call
+    # (TOOL-1, TOOL-2).
+    tool_settings = Tools.settings(Keyword.get(opts, :tools, []))
+
     state = %{
       id: Keyword.fetch!(opts, :id),
       socket: Keyword.fetch!(opts, :socket),
@@ -96,6 +102,7 @@ defmodule VoiceAssistant.Call do
       llm_settings: llm,
       tts_provider: Keyword.get(tts, :provider),
       tts_settings: tts,
+      tool_settings: tool_settings,
       stt: nil,
       stt_tag: nil
     }
@@ -352,7 +359,8 @@ defmodule VoiceAssistant.Call do
         voice: state.voice,
         frame_ms: state.frame_ms,
         llm: state.llm_settings,
-        tts: state.tts_settings
+        tts: state.tts_settings,
+        tool_settings: state.tool_settings
       ] ++ opts
     )
   end
@@ -488,6 +496,12 @@ defmodule VoiceAssistant.Call do
   defp reply(state, {:tool_call, call}) do
     notify(state, {:tool, %{name: call.name, arguments: call.arguments}})
     log(state, "tool", "call #{call.name}")
+  end
+
+  # LOG-1: what the tool answered and how long it took — a line of its own, so
+  # the page shows what a turn did rather than only what it asked for.
+  defp reply(state, {:tool_result, %{name: name, ms: ms, result: result}}) do
+    log(state, "tool", "result #{name}, #{ms} ms: #{inspect(result)}")
   end
 
   # LAT-4: a stage that took longer than its own budget is measured and logged,

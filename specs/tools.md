@@ -63,7 +63,8 @@ run in a jail below the server's own priority, as Elia's do.
 
 ## Tests
 
-- No test: TOOL-1, TOOL-2, TOOL-3, TOOL-5, TOOL-8 — the first tool and the grant that decides which tools are offered are not written yet; their tests arrive with the tool loop.
+    - `test/voice_assistant/tools_test.exs` (TOOL-1, TOOL-2, TOOL-3, TOOL-5, TOOL-8) — the tools offered to the model are the ones the call's grant covers and no others, the offer is the same for the whole call, a request for a tool that was not offered is answered as unavailable without running it, a tool that runs past its deadline is answered as a timeout, and a tool's output is truncated to the configured size with the truncation stated in what the model receives.
+    - `test/voice_assistant/call_test.exs` (TOOL-5) — a tool call that times out is answered to the model as a timeout, the assistant says so in speech, and the turn still ends with a reply.
 - No test: TOOL-4 — that there is no per-call approval is an absence: there is no approval step to assert, and the grant that replaces it is what TOOL-1 to TOOL-3 will cover.
 - No test: TOOL-6 — the jail and the lower priority for a tool that touches the operating system are phase 8 (`specs/plans/build-order.md`), and the first tool touches nothing.
 - No test: TOOL-7 — writing a tool call and its result to the call's transcript is the transcript, which is phase 7 (`specs/conversation.md`, CONV-2).

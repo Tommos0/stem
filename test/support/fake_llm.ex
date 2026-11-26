@@ -7,11 +7,16 @@ defmodule VoiceAssistant.FakeLLM do
   #
   # - `:deltas` — the pieces of the reply, in order (default `["a reply"]`)
   # - `:tool_call` — a call emitted after the deltas, in the provider's own shape
+  # - `:then_deltas` — what the model writes in the request that comes back with
+  #   a tool's result, which is where a turn that ran a tool gets its reply
+  #   (default: `:deltas`)
   # - `:stop_reason` — what the stream ends with (default `:stop`)
   # - `:error` — the stream ends with this error instead of a stop reason
   # - `:raise` — the request raises this instead of answering (PROV-9)
   # - `:never` — the request is never answered, so the stage has to be stopped
-  # - `:notify` — a pid to send `{:fake_llm, {:request, messages, task}}` to
+  # - `:notify` — a pid to send `{:fake_llm, {:request, messages, task}}` to,
+  #   and `{:fake_llm, {:tools, tools}}` with the schemas the request offered
+  #   when it offered any (TOOL-1)
 
   @behaviour VoiceAssistant.Chat.LLM
 
@@ -47,24 +52,45 @@ defmodule VoiceAssistant.FakeLLM do
   # The request, as a vendor's would be: it is handed the context the pipeline
   # built and answers with the stage's own end.
   defp answer(messages, settings, emit) do
-    case Keyword.get(settings, :notify) do
-      nil -> :ok
-      pid -> send(pid, {:fake_llm, {:request, messages, self()}})
-    end
+    notify(settings, messages)
 
     cond do
       Keyword.has_key?(settings, :raise) -> raise Keyword.get(settings, :raise)
       Keyword.has_key?(settings, :error) -> {:error, Keyword.get(settings, :error)}
-      true -> reply(settings, emit)
+      true -> reply(messages, settings, emit)
     end
   end
 
-  defp reply(settings, emit) do
-    Enum.each(Keyword.get(settings, :deltas, []), &emit.({:delta, &1}))
+  # What the model was asked, for a test that has to see the request: the
+  # messages it carried, and — only when there were any — the tools it was
+  # offered (TOOL-1).
+  defp notify(settings, messages) do
+    case Keyword.get(settings, :notify) do
+      pid when is_pid(pid) ->
+        send(pid, {:fake_llm, {:request, messages, self()}})
 
-    case Keyword.get(settings, :tool_call) do
-      nil -> :ok
-      call -> emit.({:tool_call, call})
+        case Keyword.get(settings, :tools) do
+          tools when is_list(tools) and tools != [] -> send(pid, {:fake_llm, {:tools, tools}})
+          _none -> :ok
+        end
+
+      _none ->
+        :ok
+    end
+  end
+
+  defp reply(messages, settings, emit) do
+    if answered?(messages) do
+      # The request that comes back with a tool's result: the model writes the
+      # reply it gives once it has the result, and asks for nothing more.
+      deltas(Keyword.get(settings, :then_deltas, Keyword.get(settings, :deltas, [])), emit)
+    else
+      deltas(Keyword.get(settings, :deltas, []), emit)
+
+      case Keyword.get(settings, :tool_call) do
+        nil -> :ok
+        call -> emit.({:tool_call, call})
+      end
     end
 
     if Keyword.get(settings, :never) do
@@ -72,6 +98,15 @@ defmodule VoiceAssistant.FakeLLM do
     else
       {:ok, Keyword.get(settings, :stop_reason, :stop)}
     end
+  end
+
+  defp deltas(deltas, emit), do: Enum.each(deltas, &emit.({:delta, &1}))
+
+  # A request that carries a tool result is one the model has already asked in,
+  # so it answers rather than asking the same thing again: a turn that ran a
+  # tool is a turn that ends.
+  defp answered?(messages) do
+    Enum.any?(messages, &(Map.get(&1, :role) == "tool" or Map.get(&1, "role") == "tool"))
   end
 
   # A request that is never answered: what stopping a stage has to abandon.

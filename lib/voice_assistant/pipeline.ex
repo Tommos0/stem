@@ -127,6 +127,64 @@ defmodule VoiceAssistant.Pipeline do
     |> text(@default_system_prompt)
   end
 
+  @default_tool_timeout_text "That took too long to look up, sorry."
+
+  @doc """
+  A tool's result as the model is given it: no longer than the limit, and saying
+  so when it was cut (TOOL-8).
+
+  What is cut is cut from the end, and the model is told how much there was and
+  how much of it it is being given — a model that needs the rest can ask for
+  less of it rather than guess at what is missing.
+  """
+  @spec tool_output(String.t(), pos_integer()) :: String.t()
+  def tool_output(text, limit) when is_binary(text) and is_integer(limit) and limit > 0 do
+    length = String.length(text)
+
+    if length > limit do
+      String.slice(text, 0, limit) <>
+        " … [truncated: #{length} characters, the first #{limit} shown]"
+    else
+      text
+    end
+  end
+
+  @doc """
+  What the model is told when a tool ran past its deadline (TOOL-5): which call
+  did not answer, and how long it was given.
+
+  A tool's result is the model's whole view of what happened, so a tool that did
+  not answer is a result too — one the model can go on from.
+  """
+  @spec tool_timeout(map(), non_neg_integer()) :: String.t()
+  def tool_timeout(call, ms), do: "#{call.name} timed out after #{ms} ms."
+
+  @doc """
+  What the model is told when it asked for a tool the call does not offer
+  (TOOL-3): the tool was not run, and the answer says so.
+  """
+  @spec tool_unavailable(String.t()) :: String.t()
+  def tool_unavailable(name), do: "#{name} is not available on this call."
+
+  @doc """
+  What the model is told when a tool failed.
+
+  No requirement names this one: TOOL-3 and TOOL-5 say what the model is told
+  about a tool that was not offered and one that ran too long, and a tool that
+  answers with an error is the third way a call has nothing to give it. It is
+  answered like the others, because a result is what the model needs to go on.
+  """
+  @spec tool_failed(String.t(), term()) :: String.t()
+  def tool_failed(name, reason), do: "#{name} failed: #{inspect(reason)}"
+
+  @doc "What the assistant says out loud when a tool ran past its deadline (TOOL-5)."
+  @spec tool_timeout_text(keyword()) :: String.t()
+  def tool_timeout_text(settings) do
+    settings
+    |> Keyword.get(:tool_timeout_text, @default_tool_timeout_text)
+    |> text(@default_tool_timeout_text)
+  end
+
   @doc "What the assistant says when a stage failed (PIPE-7)."
   @spec stage_failed_text(keyword()) :: String.t()
   def stage_failed_text(settings) do

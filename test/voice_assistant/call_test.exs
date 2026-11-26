@@ -1,7 +1,7 @@
 defmodule VoiceAssistant.CallTest do
   use ExUnit.Case, async: true
 
-  alias VoiceAssistant.{Call, FakeLLM, FakeSTT, FakeTTS, TestAudio}
+  alias VoiceAssistant.{Call, FakeLLM, FakeSTT, FakeTTS, TestAudio, TestTool}
 
   setup do
     id = "call-#{System.unique_integer([:positive])}"
@@ -499,7 +499,7 @@ defmodule VoiceAssistant.CallTest do
   end
 
   # PIPE-9, LOG-1, LOG-7: a tool call the model asked for is logged and reaches
-  # the page, and the reply carries on past it.
+  # the page, and the turn ends where the model's own stream ended it.
   test "a tool call the model asks for is logged and reaches the page (PIPE-9)" do
     call = %{id: "call_1", name: "get_time", arguments: "{}"}
     {id, _pid} = start_call(llm: [tool_call: call])
@@ -508,6 +508,95 @@ defmodule VoiceAssistant.CallTest do
 
     assert_receive {:voice, {:tool, %{name: "get_time", arguments: "{}"}}}, 2_000
     assert_receive {:voice, {:log, %{kind: "tool", text: "call get_time"}}}, 2_000
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+    assert Call.state(id) == :listening
+  end
+
+  # PIPE-9, TOOL-1: the clock is offered to the model, the model asks for it,
+  # the request that follows carries what it answered, and the reply the model
+  # writes once it has it is spoken.
+  test "the model asks for the clock, and its result is what the next request carries (PIPE-9, TOOL-1)" do
+    {id, _pid} =
+      start_call(
+        llm: [
+          deltas: [],
+          tool_call: %{id: "call_1", name: "get_time", arguments: "{}"},
+          stop_reason: :tool_calls,
+          then_deltas: ["It is noon."],
+          notify: self()
+        ]
+      )
+
+    Call.text(id, "what time is it?")
+
+    assert_receive {:fake_llm, {:request, first, _task}}, 2_000
+    assert [%{role: "system"}, %{role: "user", content: "what time is it?"}] = first
+
+    # The next request carries the call the model made and, as a message of its
+    # own, what the clock answered (PIPE-9).
+    assert_receive {:fake_llm, {:request, messages, _task}}, 2_000
+
+    assert [%{role: "assistant", tool_calls: [asked]}, %{role: "tool", content: content}] =
+             Enum.take(messages, -2)
+
+    assert asked.function.name == "get_time"
+    assert asked.id == "call_1"
+    assert content =~ "It is"
+
+    # The call is logged, what the tool took is measured (LAT-4), and the reply
+    # is spoken (LOG-1, PIPE-9).
+    assert_receive {:voice, {:log, %{kind: "tool", text: "call get_time"}}}, 2_000
+    assert_receive {:voice, {:log, %{kind: "tool", text: result}}}, 2_000
+    assert result =~ "result get_time"
+    assert_receive {:voice, {:log, %{kind: "clause", text: spoken}}}, 2_000
+    assert spoken =~ "It is noon."
+    assert_receive {:voice, {:audio, _frame}}, 2_000
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+    assert Call.state(id) == :listening
+  end
+
+  # TOOL-5, PIPE-9: a tool that runs past its deadline is answered to the model
+  # as a timeout, the assistant says so in speech rather than leaving the user in
+  # silence while the turn goes on, and the turn still ends with a reply.
+  test "a tool that times out is answered as a timeout, and the assistant says so (TOOL-5)" do
+    {id, _pid} =
+      start_call(
+        tools: [
+          granted: ["test:tool"],
+          tools: [TestTool],
+          tool_timeout_ms: 100,
+          notify: self(),
+          never: true
+        ],
+        llm: [
+          deltas: [],
+          tool_call: %{id: "call_1", name: "test_tool", arguments: "{}"},
+          stop_reason: :tool_calls,
+          then_deltas: ["I could not look that up."],
+          notify: self()
+        ]
+      )
+
+    Call.text(id, "look that up")
+
+    # The tool ran, and the deadline stopped it: nothing on the reply's path
+    # waits for a tool.
+    assert_receive {:tool_run, %{pid: tool_pid}}, 2_000
+    ref = Process.monitor(tool_pid)
+    assert_receive {:DOWN, ^ref, :process, ^tool_pid, :killed}, 2_000
+
+    assert_receive {:fake_llm, {:request, _first, _task}}, 2_000
+    assert_receive {:fake_llm, {:request, messages, _task}}, 2_000
+    assert %{role: "tool", content: content} = List.last(messages)
+    assert content =~ "test_tool timed out after"
+
+    # The assistant says so in speech, and the turn ends with the model's reply
+    # to the timeout (TOOL-5, PIPE-9).
+    assert_receive {:voice, {:log, %{kind: "clause", text: spoken}}}, 2_000
+    assert spoken =~ "too long"
+    assert_receive {:voice, {:log, %{kind: "clause", text: reply}}}, 2_000
+    assert reply =~ "I could not look that up."
+    assert_receive {:voice, {:audio, _frame}}, 2_000
     assert_receive {:voice, {:timing, _ms}}, 5_000
     assert Call.state(id) == :listening
   end
