@@ -59,13 +59,29 @@ text against Groq has not been exercised end to end: the running server has no
 `GROQ_API_KEY`, so a call reports that the stage has no key and the loopback
 answers as before.
 
-## 4. The model, streaming, with tools
+## 4. The model, streaming, with tools — done
 
 - The `LLM` behaviour (`PROV-4`), OpenRouter provider, text deltas
+- The `TTS` behaviour (`PROV-5`), Groq's speech endpoint, resampled to the
+  transport's rate
 - Clause cutting (`PIPE-4`) and TTS per clause
-- One tool with a capability grant (`TOOL-1` to `TOOL-5`)
+- One tool with a capability grant (`TOOL-1` to `TOOL-5`) — the clock
+- The stage lab, six pages running one stage or a pair each (`LAB-1` to `LAB-10`)
 
 Done when: a reply starts being spoken before the model has finished writing it.
+
+Measured: `test/voice_assistant/call_test.exs` has the first clause's audio at the
+socket while the model is still writing the reply, with the vendors faked. A live
+call — OpenRouter's `gpt-4o-mini`, Groq's `canopylabs/orpheus-v1-english` — put
+the first audio **1689 ms after the model's request**: 877 ms to the model's
+first token, 74 ms to the first 30-character clause, ~740 ms for Groq to
+synthesize it (~2.7x faster than playback). So **LAT-1's 800 ms is not met on a
+live call**; its budget is asserted over fixtures and the harness that does it is
+phase 6, so the requirement is neither demonstrated nor refuted here, and the
+figure above is what a real call costs. `tmp/probe_reply.exs` reproduces it, and
+the model's first token and one clause's synthesis are what the first audio is
+made of — not the clause length alone. The three per-stage budgets (250/400/150)
+are LAT-1 divided between the stages, and a real call overruns the model's.
 
 ## 5. Barge-in, end to end
 

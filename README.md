@@ -19,14 +19,32 @@ a clip, POST it, get a file back".
 
 ## Status
 
-**Phases 1 to 3 are in** (`specs/plans/build-order.md`). What runs today: one
+**Phases 1 to 4 are in** (`specs/plans/build-order.md`). What runs today: one
 WebSocket per call carrying PCM16 both ways, server-side voice-activity detection
-and the call's four states, and streaming speech to text, so a hypothesis appears
-on the page while you are still speaking. The model and synthesis are not built
-yet — an echo stage stands in for both, which is why you hear your own voice back
-and no reply. Phases 4 to 8 build the rest: the model with tools, clause-by-clause
-synthesis, barge-in end to end, the latency gate, the transcript and access, and
-more tools. The legacy batch pipeline this replaced — `POST /api/round`,
+and the call's four states, streaming speech to text, a streaming model whose
+reply is cut into clauses and spoken as it is written, so the first clause is
+being spoken before the model has finished, and one tool — the clock — that the
+model may call when the user's grant covers its capability. Every stage of a turn
+is a child of the utterance, so a barge-in takes the whole turn with it. Phases 5
+to 8 build the rest: barge-in asserted end to end, the latency harness as a gate,
+the transcript and access, and more tools.
+
+Six **stage lab** pages run one stage, or one adjacent pair, each —
+`/lab/detection`, `/lab/stt`, `/lab/stt-llm`, `/lab/llm`, `/lab/tts` and
+`/lab/llm-tts` (`specs/lab.md`). They dial the same socket and drive the same
+call process as the full page and differ only in which stages they open, so when
+nothing comes out of the pipeline, the page says which stage went quiet. Each
+offers a vendor and model picker per stage it runs.
+
+**The 800 ms target is not met on a live call yet.** Measured against the real
+vendors — OpenRouter's `gpt-4o-mini` and Groq's speech endpoint — the first audio
+came 1689 ms after the model's request: 877 ms to the model's first token, then
+~740 ms for Groq to synthesize the first clause. The requirement's own budget is
+asserted over fixtures, and the harness that does that is phase 6, so that figure
+is what a real call costs rather than a regression (`specs/plans/build-order.md`,
+phase 4).
+
+The legacy batch pipeline this replaced — `POST /api/round`,
 record-upload-wait-download — is preserved on the git branch `legacy`; its
 provider adapters and its `plug:` test seam are worth porting.
 
@@ -38,8 +56,9 @@ provider adapters and its `plug:` test seam are worth porting.
   browser does acoustic echo cancellation. WebRTC is deliberately out of scope
   for v1 (`specs/transport.md`)
 - **STT / LLM / TTS**: each a behaviour with streaming, cancellable stages, so
-  the providers are configuration — Groq or OpenAI Whisper, OpenRouter or
-  anything else, OpenAI TTS (`specs/providers.md`)
+  the providers are configuration — Groq for transcription and speech, OpenRouter
+  for the model (`specs/providers.md`); each provider speaks a vendor's HTTP API
+  and nothing more, so one of the same shape is a configuration change
 - **No database**, no Ecto: a call's transcript is an append-only NDJSON log
 
 ## Getting started
