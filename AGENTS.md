@@ -45,16 +45,36 @@ This file is injected into the system prompt. The files below are not, so open t
 
 ## Working on the code
 
-The server runs from this folder. Work on a branch, not straight on `master`:
+The server runs from this folder, and this folder stays as it was given to you:
+a chat does not edit it. Before a change, give yourself a git worktree of it and
+work in that — so nothing half-done is in the tree that runs, and two chats
+never have to share the one branch this folder has checked out:
 
 ```sh
-git checkout -b chat/$ELIA_CHAT_ID   # or a name that says what the change is
+mkdir -p tmp/worktrees
+git worktree add -b "chat/$ELIA_CHAT_ID" "tmp/worktrees/$ELIA_CHAT_ID" master
+for d in deps _build; do [ -d "$d" ] && cp -a "$d" "tmp/worktrees/$ELIA_CHAT_ID/"; done
+cd "tmp/worktrees/$ELIA_CHAT_ID"   # what a command's paths resolve against follows `cd` too
 ```
 
-When the change is done and `mix precommit` passes, merge it into the trunk
-yourself (`git push . HEAD:master`, fast-forward only) and restart the server
-(`mix phx.server` again) — there is no deploy button and nothing reloads code
-on its own. A branch that has not been merged is not finished work.
+`$ELIA_CHAT_ID` is this chat's id, which every shell call is given; `tmp/` is
+gitignored, so the worktree is never committed. The `deps` and `_build` copies
+are what make its first compile warm instead of fetching and building every
+dependency from nothing, and a copy this folder does not have is skipped. Edit,
+compile, `mix precommit` and commit in there — and a preview of it shows that
+code, not the running tree's. If the worktree cannot be made — the folder is not
+a git repository, a copy fails for want of space — say so and ask the user
+rather than falling back to editing this folder.
+
+When the change is done and `mix precommit` passes, commit it and merge your
+branch into the trunk yourself, fast-forward only: `git push . HEAD:master` from
+the worktree, or, where this folder has `master` checked out for you,
+`git merge --ff-only chat/$ELIA_CHAT_ID` run here. Then restart the server
+(`mix phx.server` again) so it runs the new code — there is no deploy button and
+nothing reloads code on its own — and remove the worktree and its branch
+(`git worktree remove tmp/worktrees/$ELIA_CHAT_ID`, `git branch -d chat/$ELIA_CHAT_ID`),
+so a finished chat leaves neither behind. A branch that has not been merged is
+not finished work.
 
 ## Where things are
 
