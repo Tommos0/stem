@@ -84,9 +84,9 @@ richer. What the page looks like: [`docs/lab-trace.svg`](../docs/lab-trace.svg).
   not run (LAB-1, LAB-5).
 - **LAB-20** A trace entry is one of its call's log lines, with the time, the
   source, the kind and the figures that line carries (LOG-2, LOG-8, LOG-9).
-- **LAB-21** A page draws its trace as a timeline: one lane per source, each
-  entry at the time it happened, and the call's states as bands behind the
-  lanes.
+- **LAB-21** A page draws its trace as a timeline: one lane per source, one for
+  the raw input (LAB-23), each entry at the time it happened, and the call's
+  states as bands behind the lanes.
 - **LAB-22** A page lists its trace as one row per entry, newest last, showing
   the entry's time, source, kind and figures, and selecting a row shows every
   figure of that entry.

@@ -39,8 +39,11 @@ reading it (LOG-8, LOG-9).
 - **LOG-7** The transcript pane holds the conversation and nothing else — the
   user's transcript and the assistant's reply — and a log line never arrives
   there.
-- **LOG-8** A log line carries the source of the event it records: the input,
-  the detector, speech to text, the model, the voice or the call.
+- **LOG-8** A log line carries the source of the event it records: the
+  detector, speech to text, the model, the voice or the call. The raw input is
+  not a source a line has: an entry is an event of the call, and the frames the
+  detector was fed are drawn from the level samples beside the entries (LAB-23,
+  LAB-24).
 - **LOG-9** A log line carries the figures of its event as the numbers they
   are — the audio a stage was sent, the audio it produced, a frame's level, and
   the provider, model and voice a stage ran with — and a line whose event has no
