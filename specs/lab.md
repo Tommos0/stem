@@ -21,6 +21,17 @@ the room would not: it is the stage's own input that has to be heard again, and
 the recording page (LAB-12) offers exactly that, an utterance at a time, beside
 the transcript it produced.
 
+A trace is the other reading of the same events. The log pane is one line per
+event in the order they happened, which is what a strange call is read from;
+but “exactly what happened when” needs the time each thing happened at, the
+stage it came from, the figures its line is about, and the raw input the
+detector was fed — a meter over the call rather than a paragraph per line. So a
+lab page shows its call's events as a trace too: one lane per source on a single
+timeline with the call's states behind them, the same entries as rows with their
+figures, and, beside them, the frames the detector heard. It is the same call,
+the same stages and the same log lines (LOG-8, LOG-9); only the reading is
+richer. What the page looks like: [`docs/lab-trace.svg`](../docs/lab-trace.svg).
+
 ## Requirements
 
 - **LAB-1** A lab page's stages are fixed by the socket the page dials and not
@@ -65,6 +76,36 @@ the transcript it produced.
 - **LAB-17** A capture carries at most `:capture_max_ms` of an utterance's
   audio, and a section whose audio was cut says so.
 
+- **LAB-18** One of the lab's pages runs every stage — detection, speech to
+  text, the model and the voice — takes the microphone as its input, and asks
+  for the audio speech to text was given (LAB-12).
+- **LAB-19** A lab page shows the trace of its own call: an entry for each event
+  its call and the stages it runs emit, and no entry from a stage the page does
+  not run (LAB-1, LAB-5).
+- **LAB-20** A trace entry is one of its call's log lines, with the time, the
+  source, the kind and the figures that line carries (LOG-2, LOG-8, LOG-9).
+- **LAB-21** A page draws its trace as a timeline: one lane per source, each
+  entry at the time it happened, and the call's states as bands behind the
+  lanes.
+- **LAB-22** A page lists its trace as one row per entry, newest last, showing
+  the entry's time, source, kind and figures, and selecting a row shows every
+  figure of that entry.
+- **LAB-23** A page whose input is the microphone draws the raw input: the
+  level of each `:trace_sample_ms` of the frames its call received, against the
+  detector's two thresholds (TURN-3).
+- **LAB-24** A call sends the levels of its inbound frames when the page it was
+  started for asks for it — one sample per `:trace_sample_ms` of audio, carrying
+  the loudest level of the frames it covers and how many frames that is — and
+  sends none for a page that does not ask (LAB-9, LAB-14).
+- **LAB-25** A level sample reaches the page as a JSON control message (XPORT-4)
+  and never as an audio frame (LAB-4).
+- **LAB-26** A page keeps at most `:trace_samples` level samples and drops the
+  oldest (LOG-6).
+- **LAB-27** A page holds its trace still when asked to, goes on following it
+  when asked again, and clearing it starts an empty one.
+- **LAB-28** A page offers its trace as a file to save (LAB-16).
+- **LAB-29** Nothing on the audio path waits on a level sample (LAT-1, LAT-2).
+
 ## Configuration
 
 - `:lab` — the vendors each stage's picker offers and the models to choose from,
@@ -73,11 +114,16 @@ the transcript it produced.
   no entry offers no choice and uses its configured provider (PROV-6).
 - `:capture_max_ms` (`:voice`) — how much of an utterance's audio a capture may
   carry; the audio past it is left out and the section says so (LAB-17).
+- `:trace_sample_ms` (`:voice`) — how much of a call's inbound audio one level
+  sample covers (LAB-24).
+- `:trace_samples` (`:voice`) — how many level samples a page keeps (LAB-26).
 
 ## Terms
 
 - **Lab page** — a page that runs a subset of the pipeline's stages, in the
   pipeline's own order.
+- **Level sample** — the loudest level of the frames one `:trace_sample_ms` of a
+  call's inbound audio covers, with how many frames that is (LAB-24).
 
 ## Out of scope
 
@@ -85,13 +131,23 @@ the transcript it produced.
   harness's (`specs/latency.md`, LAT-6).
 - A page per vendor, or two vendors compared on one page.
 - Saving a lab run, or replaying one.
+- Measuring latency from the trace: where an event happened is the trace's
+  business, and the numbers are the harness's (`specs/latency.md`, LAT-6).
+- Comparing two calls' traces, or a trace that outlives the page: a page's trace
+  is its own call's, in the page's memory, and a call that has ended has none.
 
 ## Implementation
 
 - `lib/voice_assistant/lab.ex` — the pages, the stages each runs, and the
   vendors and models configuration offers (LAB-1, LAB-2, LAB-7, LAB-8)
+- `lib/voice_assistant/call.ex` — the level samples a call sends the page that
+  asked for them (LAB-24)
+- `lib/voice_assistant_web/socket_events.ex` — a level sample as the message the
+  page is sent (LAB-25)
 - `lib/voice_assistant_web/controllers/lab_controller.ex` — the pages and their
   pickers (LAB-2, LAB-7, LAB-10)
+- `assets/js/lab.js` — the trace: the lanes, the rows, the raw input, holding
+  it still and saving it (LAB-21, LAB-22, LAB-23, LAB-27, LAB-28)
 - `lib/voice_assistant_web/lab_socket.ex` — the socket that fixes the stages a
   call runs (LAB-1, LAB-3, LAB-4)
 - `assets/js/lab.js` — the page's client: the text box as input, the pickers,
@@ -104,6 +160,28 @@ the transcript it produced.
 - `test/voice_assistant/lab_test.exs` (LAB-1, LAB-2, LAB-7, LAB-8, LAB-13, LAB-14, LAB-17) — a page's stages are the ones its socket names and no other stage is opened; the pickers are the vendors and models configuration offers for each stage; a vendor or model it does not offer is refused with no call started; the recording page's call is given the audio speech to text was fed, frame for frame, with its length and its loudest sample; a capture is cut at `:capture_max_ms` and says so; and a page that asks for no capture is sent none.
 - `test/voice_assistant_web/controllers/lab_controller_test.exs` (LAB-2, LAB-3, LAB-4, LAB-6, LAB-10, LAB-12) — every page has its own route and the home page lists them; a page whose first stage is detection carries the microphone control and a page whose first stage is the model or synthesis carries a text box; a page that runs synthesis carries the audio player and the others do not; a page carries the log pane; and the recording page carries the pane its sections are shown in, which no other page does.
 - `test/voice_assistant_web/lab_socket_test.exs` (LAB-1, LAB-4, LAB-5, LAB-9, LAB-15) — a call on a lab socket runs its stages and no others, audio arrives only when synthesis is one of them, a choice made on the page reaches the call, the configuration is the same afterwards, and a capture reaches the page as a JSON control message carrying the frames the stage was fed and never as a binary frame.
+- `test/voice_assistant/lab_test.exs` (LAB-18, LAB-24) — the trace page runs
+  every stage and asks for the audio speech to text was given; and a call sends
+  one level sample per `:trace_sample_ms` of the frames it received, carrying
+  the loudest level and the number of frames it covers, and sends none for a
+  page that did not ask.
+- `test/voice_assistant_web/lab_socket_test.exs` (LAB-19, LAB-20, LAB-25) — a
+  page is sent the entries of the stages it runs and the call's own and no entry
+  of a stage it does not run; an entry carries its time, its source, its kind and
+  its figures; and a level sample reaches the page as a JSON control message and
+  never as a binary frame.
+- `test/voice_assistant_web/controllers/lab_controller_test.exs` (LAB-21,
+  LAB-22, LAB-23) — a page carries the trace's timeline with a lane per source
+  and its rows, and the raw input's pane on a page whose input is the microphone
+  and not on one whose input is text.
+- `test/voice_assistant/call_test.exs` (LAB-29) — the level samples reach the
+  socket while the outbound audio keeps flowing (LOG-4).
+- No test: LAB-26 — keeping the last `:trace_samples` samples and dropping the
+  oldest is the browser's, and nothing here runs a browser (LOG-6).
+- No test: LAB-27 — holding the trace still, following it again and clearing it
+  are the browser's (XPORT-7).
+- No test: LAB-28 — saving the trace as a file is the browser's, as a capture's
+  is (LAB-16).
 - No test: LAB-11 — that the lab drives the same call process, detector and
   stage handles as the full page is the shape of the code rather than a
   behaviour a test can see: the lab's own tests run those same modules.

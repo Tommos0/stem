@@ -13,6 +13,9 @@ the control channel it already has, and the call page shows those lines as a
 running log beside the transcript. This is the instrument for the question the
 audio path keeps asking: what did the voice-activity detection actually hear,
 and what did it cost a vendor.
+A line also says where it came from and carries the figures its event is about
+as the numbers they are, so a pane can place a line and group it instead of
+reading it (LOG-8, LOG-9).
 
 ## Requirements
 
@@ -36,6 +39,12 @@ and what did it cost a vendor.
 - **LOG-7** The transcript pane holds the conversation and nothing else — the
   user's transcript and the assistant's reply — and a log line never arrives
   there.
+- **LOG-8** A log line carries the source of the event it records: the input,
+  the detector, speech to text, the model, the voice or the call.
+- **LOG-9** A log line carries the figures of its event as the numbers they
+  are — the audio a stage was sent, the audio it produced, a frame's level, and
+  the provider, model and voice a stage ran with — and a line whose event has no
+  figures carries none.
 
 ## Configuration
 
@@ -46,6 +55,8 @@ and what did it cost a vendor.
 - **Log line** — one event of a call, as the page shows it.
 - **Level** — a frame's root-mean-square amplitude, from 0.0 for silence to 1.0
   for full scale.
+- **Source** — the part of the call an event came from: the input, the
+  detector, speech to text, the model, the voice or the call.
 
 ## Stored data
 
@@ -66,6 +77,9 @@ shape that outlives the process changes, so nothing needs migrating.
   event in the order the events happen, the monotonic time and the kind on each,
   the level on the onset line, and outbound audio that still arrives while the
   lines do.
+- `test/voice_assistant/call_test.exs` (LOG-8, LOG-9) — a line carries the
+  source of its event, and the figures its event is about as numbers, and a line
+  whose event has none carries none.
 - `test/voice_assistant/speech/stt_test.exs` (LOG-1) — the stage's request is a
   line carrying the audio it sends, and a stage that is closed has its close.
 - `test/voice_assistant_web/call_socket_test.exs` (LOG-2, LOG-4) — a line reaches
