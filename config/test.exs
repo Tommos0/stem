@@ -18,7 +18,8 @@ config :voice_assistant, :voice,
   idle_timeout_ms: 60_000,
   vad: [speech_threshold: 0.045, end_threshold: 0.02, silence_ms: 100, onset_confirm_ms: 40],
   pre_roll_ms: 60,
-  min_utterance_ms: 40
+  min_utterance_ms: 40,
+  hold_ms: 200
 
 # Initialize plugs at runtime for faster test compilation
 config :phoenix, :plug_init_mode, :runtime

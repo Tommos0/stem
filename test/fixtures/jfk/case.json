@@ -1,0 +1,10 @@
+{
+  "audio": "audio.pcm",
+  "sample_rate": 16000,
+  "expected": {
+    "transcript": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+    "speech_detected": true,
+    "pauses_ms": [1080, 1140],
+    "notes": "Eleven seconds of one sentence, 16 kHz PCM16 mono. Its own pauses are 1080 ms and 1140 ms, measured on the clip: longer than a clause break, shorter than the end of a turn at the shipped `:silence_ms` of 1200 (TURN-3). It is here so that the cut of the inbound audio is tested against real speech rather than a synthetic stream — `test/voice_assistant/call_test.exs` feeds it at the shipped window, and `dev/probe_stt_sample.exs` sends the windows a real vendor would be asked about."
+  }
+}

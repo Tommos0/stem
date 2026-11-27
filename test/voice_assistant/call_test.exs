@@ -1,7 +1,7 @@
 defmodule VoiceAssistant.CallTest do
   use ExUnit.Case, async: true
 
-  alias VoiceAssistant.{Call, FakeLLM, FakeSTT, FakeTTS, TestAudio, TestTool}
+  alias VoiceAssistant.{Call, FakeLLM, FakeSTT, FakeTTS, Fixtures, TestAudio, TestTool}
 
   setup do
     id = "call-#{System.unique_integer([:positive])}"
@@ -205,6 +205,89 @@ defmodule VoiceAssistant.CallTest do
     refute_receive {:voice, {:final, _}}, 200
     refute_receive {:voice, {:state, :thinking}}, 100
     assert Call.state(id) == :listening
+  end
+
+  # TURN-12: what is held between two utterances is the pre-roll and, in front of
+  # it, the frames the detector did not call silence — so a word too short for
+  # the confirmation is still the next utterance's first audio.
+  test "a word the confirmation missed is held until the next utterance (TURN-12)" do
+    id = "call-hold-#{System.unique_integer([:positive])}"
+
+    {:ok, _pid} = call(id)
+    on_exit(fn -> Call.close(id) end)
+
+    # A word of 100 ms loud enough to be more than silence (:end_threshold, 0.02)
+    # and too quiet to be speech (:speech_threshold, 0.045), then 100 ms of
+    # silence, then a tone that confirms an onset, then the window that ends the
+    # utterance.
+    TestAudio.feed(id, TestAudio.tone(100, 1500))
+    TestAudio.feed(id, TestAudio.silence(100))
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    # 14 frames of 20 ms: the word's five, the 60 ms of pre-roll, the 40 ms of
+    # confirmation, the rest of the tone, and the four frames of the silence
+    # window before the one that ends it. The pre-roll alone would be 180 ms, and
+    # the word would be in neither utterance.
+    assert final_audio_ms() == 280
+  end
+
+  # TURN-12: what is held between two utterances is bounded too — a room whose
+  # level sits between the two thresholds cannot grow a quiet call's audio.
+  test "the audio held between two utterances is bounded (TURN-12)" do
+    id = "call-hold-cap-#{System.unique_integer([:positive])}"
+
+    {:ok, _pid} = call(id)
+    on_exit(fn -> Call.close(id) end)
+
+    # 400 ms of a hum loud enough to be more than silence (:end_threshold) and too
+    # quiet to be speech (:speech_threshold), then a tone that confirms an onset,
+    # then the window that ends the utterance.
+    TestAudio.feed(id, TestAudio.tone(400, 1500))
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    # 16 frames of 20 ms: the 200 ms of hum the hold keeps and no more, the 40 ms
+    # of confirmation, the rest of the tone, and the four frames of the silence
+    # window before the one that ends it. Holding the hum without a bound would
+    # carry all 400 ms of it.
+    assert final_audio_ms() == 320
+  end
+
+  # TURN-3: a clause break is not the end of a turn. The recorded sample's own
+  # pauses are longer than the suite's window, so it is fed at the shipped one
+  # (config/config.exs): the whole clip is one utterance, not three.
+  test "the recorded sample is one utterance at the shipped window (TURN-3)" do
+    %{audio: audio} = Fixtures.load("jfk")
+    id = "call-jfk-#{System.unique_integer([:positive])}"
+
+    {:ok, _pid} =
+      call(id,
+        voice: [
+          vad: [
+            speech_threshold: 0.045,
+            end_threshold: 0.02,
+            silence_ms: 1200,
+            onset_confirm_ms: 120
+          ],
+          pre_roll_ms: 300,
+          min_utterance_ms: 240,
+          hold_ms: 1000
+        ]
+      )
+
+    on_exit(fn -> Call.close(id) end)
+
+    TestAudio.feed(id, audio)
+    # The user goes quiet at the end of the clip, and the window that ends the
+    # utterance has to be waited out: the clip's last frame is speech.
+    TestAudio.feed(id, TestAudio.silence(1300))
+
+    # The stage is asked about the clip and the end of it, in one request. Cut at
+    # the sample's own pauses it would be the first 2.7 s of an 11 s sentence.
+    ms = final_audio_ms()
+    assert ms > 11_000
+    assert ms < 12_400
   end
 
   # LOG-1, LOG-2: a line per event, in the order the events happen, each with

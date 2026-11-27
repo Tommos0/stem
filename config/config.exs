@@ -67,11 +67,15 @@ config :voice_assistant, :voice,
   playout_lead_ms: 60,
   max_frame_ms: 100,
   idle_timeout_ms: 120_000,
-  vad: [speech_threshold: 0.045, end_threshold: 0.02, silence_ms: 800, onset_confirm_ms: 120],
+  # The window that ends an utterance is longer than a pause a speaker leaves
+  # inside a sentence (TURN-3).
+  vad: [speech_threshold: 0.045, end_threshold: 0.02, silence_ms: 1200, onset_confirm_ms: 120],
   # The gate against noise (TURN-10, TURN-11): the audio kept from before a
   # confirmed onset, and the least speech worth a request to a vendor.
   pre_roll_ms: 300,
   min_utterance_ms: 240,
+  # And the audio held in front of it between two utterances (TURN-12).
+  hold_ms: 1000,
   # How many lines of a call's log the page keeps (LOG-6).
   call_log_lines: 500,
   # What the assistant is told it is, which is the first message of every turn's

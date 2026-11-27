@@ -90,6 +90,7 @@ defmodule VoiceAssistant.Call do
       buffer: [],
       pending: [],
       pre_roll_ms: Keyword.get(opts, :pre_roll_ms, Keyword.get(settings, :pre_roll_ms, 300)),
+      hold_ms: Keyword.get(opts, :hold_ms, Keyword.get(settings, :hold_ms, 1000)),
       min_utterance_ms:
         Keyword.get(opts, :min_utterance_ms, Keyword.get(settings, :min_utterance_ms, 240)),
       utterance: nil,
@@ -226,31 +227,43 @@ defmodule VoiceAssistant.Call do
     end
   end
 
-  # Mid-utterance a frame joins the buffer; between utterances only the pre-roll
-  # is kept, so a confirmed onset begins with the sound that announced it
-  # (TURN-10) and a call that sits quiet holds a bounded amount of audio.
+  # Mid-utterance a frame joins the buffer; between utterances the audio held is
+  # kept, so a confirmed onset begins with the sound that announced it (TURN-10)
+  # and with what the confirmation missed in front of that sound (TURN-12). It is
+  # bounded, so a call that sits quiet holds a bounded amount of audio.
   defp collect(state, frame) do
     if VAD.speaking?(state.vad) do
       state |> Map.put(:buffer, [frame | state.buffer]) |> push(frame)
     else
-      Map.put(state, :pending, pre_roll(state.pending, frame, state))
+      Map.put(state, :pending, hold(state.pending, {frame, state.vad.level}, state))
     end
   end
 
-  # The newest frames that fit in `:pre_roll_ms`, newest first like the buffer.
-  defp pre_roll(pending, frame, state) do
+  # What is held between two utterances, newest first like the buffer: the newest
+  # frames that fit in `:pre_roll_ms`, whatever their level, and in front of them
+  # the frames above `:end_threshold`, up to `:hold_ms` of audio in all. What it
+  # drops is silence, and only silence (TURN-12) — the pre-roll alone would lose
+  # a word shorter than the confirmation window, and one spoken after a pause
+  # longer than the pre-roll. The frame's level is the one the detector just
+  # measured (LOG-3), so no second reading of the audio is paid for here.
+  defp hold(pending, entry, state) do
     limit = div(state.sample_rate * 2 * state.pre_roll_ms, 1000)
-    trim([frame | pending], limit)
-  end
+    cap = div(state.sample_rate * 2 * state.hold_ms, 1000)
+    end_threshold = state.vad.end_threshold
 
-  defp trim(frames, limit), do: trim(frames, limit, 0)
+    [entry | pending]
+    |> Enum.reduce_while({[], 0}, fn {frame, level} = entry, {kept, bytes} ->
+      size = byte_size(frame)
 
-  defp trim([], _limit, _bytes), do: []
-
-  defp trim([frame | older], limit, bytes) do
-    if bytes + byte_size(frame) <= limit,
-      do: [frame | trim(older, limit, bytes + byte_size(frame))],
-      else: []
+      cond do
+        bytes + size > cap -> {:halt, {kept, bytes}}
+        bytes < limit -> {:cont, {[entry | kept], bytes + size}}
+        level >= end_threshold -> {:cont, {[entry | kept], bytes + size}}
+        true -> {:cont, {kept, bytes}}
+      end
+    end)
+    |> elem(0)
+    |> Enum.reverse()
   end
 
   defp speech_start(state, frame) do
@@ -258,8 +271,9 @@ defmodule VoiceAssistant.Call do
       if state.state in [:speaking, :thinking], do: interrupt(state, :barge_in), else: state
 
     # The pre-roll is the utterance's first audio, so confirming the onset costs
-    # no syllable; the stage is fed from the front of it (TURN-10).
-    buffer = [frame | state.pending]
+    # no syllable; the stage is fed from the front of it (TURN-10), and the audio
+    # held in front of the pre-roll is the utterance's too (TURN-12).
+    buffer = [frame | Enum.map(state.pending, fn {frame, _level} -> frame end)]
 
     state =
       state
