@@ -74,6 +74,38 @@
         </div>
       <% end %>
 
+      <%= if @page.trace do %>
+        <div
+          id="lab-trace"
+          data-samples={@trace.samples}
+          data-sample-ms={@trace.sample_ms}
+          data-speech-threshold={@trace.speech_threshold}
+          data-end-threshold={@trace.end_threshold}
+          class="mt-6"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <p class="text-xs tracking-wide text-base-content/40 uppercase">the trace</p>
+            <button id="lab-trace-hold" type="button" class="btn btn-xs">Hold still</button>
+            <button id="lab-trace-follow" type="button" class="btn btn-xs btn-active">Follow</button>
+            <button id="lab-trace-clear" type="button" class="btn btn-xs">Clear</button>
+            <button id="lab-trace-save" type="button" class="btn btn-xs">Save trace…</button>
+            <span id="lab-trace-status" class="text-xs text-base-content/50"></span>
+          </div>
+
+          <div id="lab-trace-lanes" class="mt-3"></div>
+
+          <p class="mt-4 text-xs tracking-wide text-base-content/40 uppercase">raw input</p>
+          <div id="lab-trace-raw" class="mt-1"></div>
+
+          <div class="mt-4 flex flex-wrap items-start gap-4">
+            <div class="min-w-72 flex-1 overflow-auto">
+              <table id="lab-trace-rows" class="table table-xs font-mono"></table>
+            </div>
+            <div id="lab-trace-detail" class="w-72 font-mono text-xs"></div>
+          </div>
+        </div>
+      <% end %>
+
       <%= if :capture in @page.shows do %>
         <p class="mt-6 text-xs tracking-wide text-base-content/40 uppercase">
           what speech to text was given

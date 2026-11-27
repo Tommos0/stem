@@ -6,7 +6,9 @@ defmodule VoiceAssistantWeb.LabController do
   page is not found, and the page itself is handed to the template: what the
   page takes its input from (LAB-3) and what it shows (LAB-5) are the page's
   facts and not the template's. What it lets you choose is what `:lab`
-  configuration offers its stages (LAB-7).
+  configuration offers its stages (LAB-7). The numbers the trace page draws with
+  are configuration's too, so they are handed to the client rather than written
+  into it (LAB-23, LAB-24, LAB-26).
   """
 
   use VoiceAssistantWeb, :controller
@@ -22,7 +24,8 @@ defmodule VoiceAssistantWeb.LabController do
         render(conn, :show,
           page: page,
           pickers: pickers(page),
-          call_log_lines: log_lines()
+          call_log_lines: log_lines(),
+          trace: trace()
         )
     end
   end
@@ -60,7 +63,22 @@ defmodule VoiceAssistantWeb.LabController do
   # The page keeps the call's log to this many lines (LOG-6), as the call page
   # does; the number is configuration, so it is handed to the client rather than
   # written into it.
-  defp log_lines do
-    :voice_assistant |> Application.get_env(:voice, []) |> Keyword.get(:call_log_lines, 500)
+  defp log_lines, do: Keyword.get(voice(), :call_log_lines, 500)
+
+  # The trace's own numbers (LAB-23, LAB-24, LAB-26): how many level samples the
+  # page keeps, how much audio one of them covers, and the two thresholds the
+  # detector's onset and end are decided against — the meter is drawn against
+  # the numbers the call actually ran with, not against numbers of the client's.
+  defp trace do
+    vad = Keyword.get(voice(), :vad, [])
+
+    %{
+      samples: Keyword.get(voice(), :trace_samples, 500),
+      sample_ms: Keyword.get(voice(), :trace_sample_ms, 100),
+      speech_threshold: Keyword.get(vad, :speech_threshold, 0.045),
+      end_threshold: Keyword.get(vad, :end_threshold, 0.02)
+    }
   end
+
+  defp voice, do: :voice_assistant |> Application.get_env(:voice, [])
 end

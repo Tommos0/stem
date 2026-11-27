@@ -74,9 +74,9 @@ defmodule VoiceAssistant.LabTest do
     %{original: original}
   end
 
-  # LAB-2, LAB-3, LAB-12: the pages — one per stage, one per adjacent pair and
-  # the recording page — with the stages each runs and where its input comes
-  # from.
+  # LAB-2, LAB-3, LAB-12, LAB-18: the pages — one per stage, one per adjacent
+  # pair, the recording page and the trace page — with the stages each runs and
+  # where its input comes from.
   test "there is a page per stage and per adjacent pair (LAB-2, LAB-3, LAB-12)" do
     pages = Lab.pages()
 
@@ -87,7 +87,8 @@ defmodule VoiceAssistant.LabTest do
              [:stt, :llm],
              [:llm],
              [:tts],
-             [:llm, :tts]
+             [:llm, :tts],
+             [:stt, :llm, :tts]
            ]
 
     assert Enum.map(pages, & &1.input) == [
@@ -97,19 +98,28 @@ defmodule VoiceAssistant.LabTest do
              :microphone,
              :text,
              :text,
-             :text
+             :text,
+             :microphone
            ]
 
     # A route of its own and a socket under it: the page is in the path (LAB-1).
     assert Enum.map(pages, & &1.route) == Enum.map(pages, &"/lab/#{&1.id}")
     assert Enum.map(pages, & &1.socket) == Enum.map(pages, &"/lab/#{&1.id}/socket")
-    assert pages |> Enum.map(& &1.id) |> Enum.uniq() |> length() == 7
+    assert pages |> Enum.map(& &1.id) |> Enum.uniq() |> length() == 8
 
-    # The recording page is the one that asks for the audio its speech to text
-    # was fed, and it is the only one (LAB-12, LAB-14).
-    assert Enum.map(pages, & &1.capture) == [false, false, true, false, false, false, false]
+    # The recording page and the trace page ask for the audio their speech to
+    # text was fed, and no other page does (LAB-12, LAB-14, LAB-18).
+    assert Enum.map(pages, & &1.capture) == [false, false, true, false, false, false, false, true]
     assert Lab.page("recording").stages == [:stt]
     assert Lab.page("recording").input == :microphone
+
+    # The trace page is the one page that runs every stage at once, takes the
+    # microphone as its input, and reads the call rather than a product of it
+    # (LAB-18).
+    assert Lab.page("trace").stages == [:stt, :llm, :tts]
+    assert Lab.page("trace").input == :microphone
+    assert Lab.page("trace").trace == true
+    refute Lab.page("stt").trace
 
     for page <- pages do
       assert Lab.page(page.id) == page
@@ -132,6 +142,7 @@ defmodule VoiceAssistant.LabTest do
     assert shows("llm") == [:reply]
     assert shows("tts") == [:audio]
     assert shows("llm-tts") == [:reply, :audio]
+    assert shows("trace") == [:capture, :transcript, :reply, :audio]
   end
 
   # LAB-1: the stages a call is started with are the page's, and a choice cannot
@@ -442,6 +453,54 @@ defmodule VoiceAssistant.LabTest do
     longest = fed_audio() |> Enum.max_by(&byte_size/1)
     assert byte_size(longest) > byte_size(capture.audio)
     assert String.starts_with?(longest, capture.audio)
+  end
+
+  # LAB-18, LAB-24: the trace page's call is asked for both of the things a call
+  # can be asked for — the audio speech to text was fed and the levels of the raw
+  # input — and both are the page's own ask, so a client cannot make them
+  # (LAB-14).
+  test "the trace page's call is asked for the capture and for the levels (LAB-18)" do
+    assert {:ok, trace} = Lab.choice("trace", %{})
+    assert trace[:stages] == [:stt, :llm, :tts]
+    assert trace[:capture] == true
+    assert trace[:levels] == true
+
+    # A page that is not the trace page is asked for neither.
+    assert {:ok, plain} = Lab.choice("stt", %{})
+    assert plain[:capture] == false
+    assert plain[:levels] == false
+
+    # A client cannot ask for the levels, which is LAB-1's rule about stages.
+    assert {:error, message} = Lab.choice("stt", %{"levels" => true})
+    assert message =~ "does not run"
+  end
+
+  # LAB-24: one sample per `:trace_sample_ms` of the frames the call was fed,
+  # carrying the loudest level of the frames it covers and how many they are —
+  # and none at all for a page that did not ask.
+  test "a call sends one level sample per :trace_sample_ms of its inbound audio (LAB-24)" do
+    put_voice(trace_sample_ms: 100)
+
+    assert {:ok, settings} = Lab.choice("trace", %{})
+    {id, _pid} = start_call(settings)
+
+    # 100 ms of audio at 20 ms a frame: one sample, and the frames it covers are
+    # the five that were fed.
+    TestAudio.feed(id, TestAudio.tone(100))
+
+    assert_receive {:voice, {:levels, %{samples: [sample]}}}, 1_000
+    assert sample.frames == 5
+    assert is_integer(sample.at) and sample.at < 100
+    # The level is the frame's root-mean-square amplitude (LOG-3): the tone's
+    # peak over the square root of two, not its peak.
+    assert_in_delta sample.level, 9000 / 32_768 / :math.sqrt(2), 0.02
+
+    # A call whose page did not ask sends no sample at all (LAB-24).
+    assert {:ok, plain} = Lab.choice("stt", %{})
+    {plain_id, _pid} = start_call(plain)
+
+    TestAudio.feed(plain_id, TestAudio.tone(100))
+    refute_receive {:voice, {:levels, _}}, 200
   end
 
   # Every buffer speech to text was asked about, oldest first: the partial

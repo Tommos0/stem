@@ -18,12 +18,20 @@ defmodule VoiceAssistant.Lab do
   audio speech to text was fed, and the call hands it back a section at a time
   (LAB-12, LAB-13). That is the page's own fact, so it travels in the settings
   the call is started with and a client cannot ask for it (LAB-14).
+
+  The trace page reads the call rather than a product of it (LAB-18, LAB-19).
+  It runs every stage at once and asks its call for both of the things the call
+  can be asked for: the audio speech to text was fed, and the levels of the raw
+  input — one sample per `:trace_sample_ms` of audio, the loudest level of the
+  frames it covers (LAB-24). Both are the page's own ask, so a client cannot
+  make either (LAB-14, LAB-18).
   """
 
   @stages [:stt, :llm, :tts]
 
-  # The six pages (LAB-2): one per stage and per adjacent pair, in the
-  # pipeline's own order, and the recording page (LAB-12) beside them.
+  # The pages (LAB-2, LAB-12, LAB-18): one per stage and per adjacent pair, in
+  # the pipeline's own order, the recording page beside them, and the trace
+  # page, which runs every stage at once and reads the call.
   # `:input` is where the page's input comes from (LAB-3) — a microphone when
   # the first stage is detection, a text box when it is the model or the voice —
   # and what the page shows is derived from its stages (`shows/1`), so a page
@@ -85,6 +93,16 @@ defmodule VoiceAssistant.Lab do
       description: "The model and the voice: the reply as text and as audio, clause by clause.",
       stages: [:llm, :tts],
       input: :text
+    },
+    %{
+      id: "trace",
+      name: "The trace",
+      description:
+        "Every stage at once, with the raw input: the frames, the triggers and each stage's own call to its vendor, event by event on one timeline.",
+      stages: [:stt, :llm, :tts],
+      input: :microphone,
+      capture: true,
+      trace: true
     }
   ]
 
@@ -104,11 +122,13 @@ defmodule VoiceAssistant.Lab do
           stages: [stage()],
           input: input(),
           capture: boolean(),
+          trace: boolean(),
           shows: [show()]
         }
 
   @doc """
-  Every lab page, in the order the pipeline's stages run (LAB-2, LAB-12).
+  Every lab page, in the order the pipeline's stages run (LAB-2, LAB-12,
+  LAB-18).
   """
   @spec pages() :: [page()]
   def pages, do: Enum.map(@pages, &page_map/1)
@@ -151,12 +171,14 @@ defmodule VoiceAssistant.Lab do
          {:ok, choices} <- choices_map(choices),
          :ok <- allowed_stages(page, choices),
          {:ok, settings} <- stage_settings(page, choices) do
-      # The page's stages and whether it asked for a capture are the page's own
-      # and not the caller's (LAB-1, LAB-14).
+      # The page's stages, its ask for a capture and its ask for the raw
+      # input's levels are the page's own and not the caller's (LAB-1, LAB-14,
+      # LAB-18, LAB-24).
       {:ok,
        Keyword.merge(settings,
          stages: page.stages,
-         capture: Map.get(page, :capture, false)
+         capture: Map.get(page, :capture, false),
+         levels: Map.get(page, :trace, false)
        )}
     end
   end
@@ -169,6 +191,7 @@ defmodule VoiceAssistant.Lab do
       |> Map.put(:route, "/lab/" <> id)
       |> Map.put(:socket, "/lab/" <> id <> "/socket")
       |> Map.put(:capture, Map.get(page, :capture, false))
+      |> Map.put(:trace, Map.get(page, :trace, false))
 
     Map.put(page, :shows, shows(page))
   end

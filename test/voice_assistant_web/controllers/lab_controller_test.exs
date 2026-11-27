@@ -48,15 +48,15 @@ defmodule VoiceAssistantWeb.LabControllerTest do
     end
   end
 
-  # LAB-12, LAB-13: the recording page carries the pane its captures are shown
-  # in — the audio speech to text was given — and a page that asks for none has
-  # no such pane.
+  # LAB-12, LAB-13, LAB-18: the pages that ask for it carry the pane their
+  # captures are shown in — the audio speech to text was given — and a page that
+  # asks for none has no such pane.
   test "only the recording page carries the capture pane (LAB-12, LAB-13)", %{conn: conn} do
     for page <- Lab.pages() do
       body = conn |> get(page.route) |> html_response(200)
 
       if page.capture do
-        assert page.stages == [:stt]
+        assert :stt in page.stages
         assert page.input == :microphone
         assert :capture in page.shows
         assert body =~ ~s(id="lab-captures")
@@ -64,6 +64,36 @@ defmodule VoiceAssistantWeb.LabControllerTest do
         refute :capture in page.shows
         refute body =~ ~s(id="lab-captures")
       end
+    end
+  end
+
+  # LAB-21, LAB-22, LAB-23: only the trace page carries the panes its trace is
+  # drawn in — the timeline's lanes, the rows and the raw input — and the numbers
+  # it draws them with, which are configuration's and handed to the client rather
+  # than written into it (LAB-24, LAB-26).
+  test "only the trace page carries the trace's panes (LAB-21, LAB-22, LAB-23)", %{conn: conn} do
+    body = conn |> get("/lab/trace") |> html_response(200)
+
+    assert body =~ ~s(id="lab-trace")
+    assert body =~ ~s(id="lab-trace-lanes")
+    assert body =~ ~s(id="lab-trace-rows")
+    assert body =~ ~s(id="lab-trace-raw")
+    assert body =~ ~s(id="lab-trace-hold")
+    assert body =~ ~s(id="lab-trace-follow")
+    assert body =~ ~s(id="lab-trace-clear")
+    assert body =~ ~s(id="lab-trace-save")
+
+    voice = :voice_assistant |> Application.get_env(:voice, [])
+    vad = Keyword.get(voice, :vad, [])
+
+    assert body =~ ~s(data-samples="#{Keyword.get(voice, :trace_samples, 500)}")
+    assert body =~ ~s(data-sample-ms="#{Keyword.get(voice, :trace_sample_ms, 100)}")
+    assert body =~ ~s(data-speech-threshold="#{Keyword.get(vad, :speech_threshold, 0.045)}")
+    assert body =~ ~s(data-end-threshold="#{Keyword.get(vad, :end_threshold, 0.02)}")
+
+    for page <- Lab.pages(), page.id != "trace" do
+      other = conn |> get(page.route) |> html_response(200)
+      refute other =~ ~s(id="lab-trace")
     end
   end
 

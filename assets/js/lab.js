@@ -15,10 +15,17 @@
 // its play button is clicked and never as it arrives (LAB-16), from a control
 // message and never a frame (LAB-15).
 //
+// The trace page is the one page that reads the call rather than a product of
+// it (LAB-18): its events go to `mountTrace`, which draws the timeline, the rows
+// and the raw input (LAB-19 … LAB-28). Nothing on the audio path waits on it
+// (LAB-29).
+//
 // Nothing here resamples. The capture asks its AudioContext for the transport's
 // own rate and the playback builds a buffer at that rate, letting the context
 // resample it up to the device's — a 16 kHz frame played at the context's rate
 // is what made the legacy app's voice sound wrong.
+
+import {mountTrace} from "./lab-trace"
 
 const SAMPLE_RATE = 16000
 const FRAME_SAMPLES = 320 // 20 ms: the VAD's frame (XPORT-2)
@@ -51,6 +58,9 @@ export function mountLab() {
   const logEl = document.getElementById("lab-log")
   // The pane a capture is shown in, which only the recording page has (LAB-12).
   const capturesEl = document.getElementById("lab-captures")
+  // The trace, which only the trace page has (LAB-18). It is handed the call's
+  // events and the levels of the raw input as they arrive and draws them itself.
+  const trace = mountTrace(document.getElementById("lab-trace"))
 
   let ws = null
   let ctx = null
@@ -354,10 +364,17 @@ export function mountLab() {
         if (logEl) logEl.textContent = ""
         clearLines()
         clearSections()
+        trace?.reset()
         break
       case "log":
         appendLog(message)
         showProduced(message)
+        trace?.addEntry(message)
+        break
+      // The raw input, one sample per :trace_sample_ms of audio (LAB-24): a
+      // control message, never an audio frame (LAB-25).
+      case "levels":
+        trace?.addLevels(message)
         break
       case "capture":
         addSection(message)

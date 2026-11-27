@@ -249,6 +249,81 @@ defmodule VoiceAssistantWeb.LabSocketTest do
              LabSocket.handle_in({"not json", [opcode: :text]}, state)
   end
 
+  # LAB-19: the trace page runs every stage at once, so the entries of every
+  # source reach it — the detector's, speech to text's, the model's, the voice's
+  # and the call's own — and a page that runs no model is sent no entry of one.
+  test "the trace page's call runs every stage, and every source reaches it (LAB-19)" do
+    {_reply, state} = start(connect("trace"))
+    on_exit(fn -> Call.close(state.call) end)
+
+    TestAudio.feed(state.call, TestAudio.tone(200))
+    TestAudio.feed(state.call, TestAudio.silence(300))
+
+    for source <- ~w(detector stt llm tts call) do
+      assert_receive {:voice, {:log, %{source: ^source}}}, 2_000
+    end
+  end
+
+  # LAB-19, LAB-1: the trace is its own call's, and its call runs the page's
+  # stages and no others — a page that runs no model is sent no entry of one.
+  test "a page that runs no stage is sent no entry of it (LAB-19)" do
+    {_reply, state} = start(connect("stt"))
+    on_exit(fn -> Call.close(state.call) end)
+
+    TestAudio.feed(state.call, TestAudio.tone(200))
+    TestAudio.feed(state.call, TestAudio.silence(300))
+
+    assert_receive {:voice, {:log, %{source: "stt"}}}, 2_000
+    refute_receive {:voice, {:log, %{source: "llm"}}}, 200
+    refute_receive {:voice, {:log, %{source: "tts"}}}, 200
+  end
+
+  # LAB-20, LOG-8, LOG-9: an entry is one of the call's log lines — the time it
+  # happened at, the source it came from, its kind — and the figures its event is
+  # about are the numbers they are, as the page is sent them (XPORT-4).
+  test "an entry carries its time, its source and its figures (LAB-20)" do
+    {_reply, state} = start(connect("trace"))
+    on_exit(fn -> Call.close(state.call) end)
+
+    TestAudio.feed(state.call, TestAudio.tone(200))
+
+    assert_receive {:voice, {:log, %{at: at, source: "detector", kind: "speech"} = line}}, 2_000
+    assert is_integer(at) and at >= 0
+    assert line.text =~ "start"
+    assert %{"event" => "start", "level" => level} = line.figures
+    assert is_float(level)
+
+    assert {:push, {:text, reply}, _state} = LabSocket.handle_info({:voice, {:log, line}}, state)
+
+    assert %{
+             "type" => "log",
+             "at" => ^at,
+             "source" => "detector",
+             "kind" => "speech",
+             "text" => text,
+             "figures" => %{"event" => "start", "level" => ^level}
+           } = Jason.decode!(reply)
+
+    assert text == line.text
+  end
+
+  # LAB-25: a level sample reaches the page as a JSON control message carrying
+  # its time, its level and the frames it covers — and never as a binary frame,
+  # which is the reply's audio and only a page that runs synthesis is written it
+  # (LAB-4).
+  test "a level sample is a control message and not an audio frame (LAB-25)" do
+    state = connect("trace")
+    sample = %{at: 100, level: 0.081, frames: 5}
+
+    assert {:push, {:text, reply}, ^state} =
+             LabSocket.handle_info({:voice, {:levels, %{samples: [sample]}}}, state)
+
+    assert %{
+             "type" => "levels",
+             "samples" => [%{"at" => 100, "level" => 0.081, "frames" => 5}]
+           } = Jason.decode!(reply)
+  end
+
   # XPORT-1: the socket owns nothing that outlives it.
   test "closing the socket closes its call (XPORT-1)" do
     {_reply, state} = start(connect("llm"))
