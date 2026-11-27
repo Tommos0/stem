@@ -78,6 +78,11 @@ config :voice_assistant, :voice,
   hold_ms: 1000,
   # How many lines of a call's log the page keeps (LOG-6).
   call_log_lines: 500,
+  # How much of an utterance's audio a page's capture carries (LAB-17). Fifteen
+  # seconds is longer than any utterance worth transcribing, and it bounds the
+  # control message a capture is sent in — the audio is base64 in JSON and not
+  # a frame, which only a page that runs synthesis is written (LAB-4, LAB-15).
+  capture_max_ms: 15_000,
   # What the assistant is told it is, which is the first message of every turn's
   # request (PIPE-9).
   system_prompt:

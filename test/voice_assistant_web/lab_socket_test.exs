@@ -185,6 +185,42 @@ defmodule VoiceAssistantWeb.LabSocketTest do
     end
   end
 
+  # LAB-13, LAB-15: the audio a page asked for its stage to be given reaches it
+  # as a control message, carrying the frames the stage was fed — and never as a
+  # binary frame, which is the reply's audio and only a page that runs synthesis
+  # is written it (LAB-4).
+  test "a capture is a control message and not an audio frame (LAB-13, LAB-15)" do
+    state = connect("recording")
+    audio = TestAudio.tone(60)
+
+    assert {:push, {:text, reply}, ^state} =
+             LabSocket.handle_info(
+               {:voice,
+                {:capture,
+                 %{
+                   audio: audio,
+                   ms: 60,
+                   peak: 0.274,
+                   sample_rate: 16_000,
+                   truncated: false,
+                   transcript: "heard"
+                 }}},
+               state
+             )
+
+    assert %{
+             "type" => "capture",
+             "audio" => encoded,
+             "ms" => 60,
+             "peak" => 0.274,
+             "sample_rate" => 16_000,
+             "truncated" => false,
+             "transcript" => "heard"
+           } = Jason.decode!(reply)
+
+    assert Base.decode64!(encoded) == audio
+  end
+
   # LAB-5, LAB-6, LOG-2: a page is sent the call's own log and its stages'
   # events, as the call page is (XPORT-4) — one encoder for both sockets.
   test "a page is sent the log and the events (LAB-5, LAB-6, LOG-2)" do

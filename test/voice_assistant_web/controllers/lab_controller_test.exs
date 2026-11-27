@@ -48,6 +48,25 @@ defmodule VoiceAssistantWeb.LabControllerTest do
     end
   end
 
+  # LAB-12, LAB-13: the recording page carries the pane its captures are shown
+  # in — the audio speech to text was given — and a page that asks for none has
+  # no such pane.
+  test "only the recording page carries the capture pane (LAB-12, LAB-13)", %{conn: conn} do
+    for page <- Lab.pages() do
+      body = conn |> get(page.route) |> html_response(200)
+
+      if page.capture do
+        assert page.stages == [:stt]
+        assert page.input == :microphone
+        assert :capture in page.shows
+        assert body =~ ~s(id="lab-captures")
+      else
+        refute :capture in page.shows
+        refute body =~ ~s(id="lab-captures")
+      end
+    end
+  end
+
   # LAB-7, LAB-9: a page carries a picker per stage it runs that configuration
   # offers a vendor for, with the vendors, their models and — for synthesis —
   # their voices, and it is the client that sends the choice at a start (LAB-7).
@@ -99,7 +118,8 @@ defmodule VoiceAssistantWeb.LabControllerTest do
     assert conn |> get("/lab/nowhere") |> response(404) =~ "no such lab page"
   end
 
-  # LAB-2: the six pages are reachable from the call page.
+  # LAB-2, LAB-12: every page, the recording page among them, is reachable from
+  # the call page.
   test "the call page links to every lab page (LAB-2)", %{conn: conn} do
     body = conn |> get(~p"/") |> html_response(200)
 

@@ -13,6 +13,14 @@ detection and the same stage handles as the full page, and differs only in which
 stages it opens. A lab built the other way — its own smaller pipeline — would
 answer a question about itself and not about the thing that is broken.
 
+A lab page is also how the input a stage was given is looked at, which is the
+other half of a strange result: speech to text that answers oddly has three
+suspects — the microphone, the browser's capture and the recogniser — and only
+the audio the stage was actually fed tells them apart. A second recording of
+the room would not: it is the stage's own input that has to be heard again, and
+the recording page (LAB-12) offers exactly that, an utterance at a time, beside
+the transcript it produced.
+
 ## Requirements
 
 - **LAB-1** A lab page's stages are fixed by the socket the page dials and not
@@ -24,8 +32,8 @@ answer a question about itself and not about the thing that is broken.
 - **LAB-3** A page whose first stage is detection takes its input from the
   microphone; a page whose first stage is the model or synthesis takes its input
   from a text box on the page, and the text is what that stage is given.
-- **LAB-4** Only a page that runs synthesis writes audio to the socket; the
-  other pages' calls send control events alone.
+- **LAB-4** Only a page that runs synthesis is written the pipeline's reply as
+  audio frames; the other pages' calls send control events alone.
 - **LAB-5** A page shows what its last stage produced, and nothing a stage it
   does not run produced.
 - **LAB-6** A page shows its call's log (LOG-5).
@@ -40,6 +48,22 @@ answer a question about itself and not about the thing that is broken.
 - **LAB-11** A lab page drives the same call process, the same voice-activity
   detection and the same stage handles as the full page (PIPE-1, TURN-3,
   PROV-2).
+- **LAB-12** One of the lab's pages is the recording page: its input is the
+  microphone, and it runs detection and speech to text.
+- **LAB-13** For each utterance a recording page's call sends to speech to
+  text, the page is given that stage's own input — the frames it was fed, in
+  the order it was fed them — with the audio's length and the loudest sample in
+  it.
+- **LAB-14** A call captures its speech to text input when the page it was
+  started for asks for it, and no capture is sent for a page that does not:
+  there being one is the page's own fact and not a client's message (LAB-1,
+  LAB-9).
+- **LAB-15** A capture travels on the control channel as a JSON message
+  (XPORT-4) and never as an audio frame (LAB-4).
+- **LAB-16** A page plays a capture when the user asks it to and never as it
+  arrives, and it offers the section to save as a file of its own.
+- **LAB-17** A capture carries at most `:capture_max_ms` of an utterance's
+  audio, and a section whose audio was cut says so.
 
 ## Configuration
 
@@ -47,6 +71,8 @@ answer a question about itself and not about the thing that is broken.
   as `vendors: %{stt: [...], llm: [...], tts: [...]}`: an entry is a name, the
   provider module, and its models (and, for synthesis, its voices). A stage with
   no entry offers no choice and uses its configured provider (PROV-6).
+- `:capture_max_ms` (`:voice`) — how much of an utterance's audio a capture may
+  carry; the audio past it is left out and the section says so (LAB-17).
 
 ## Terms
 
@@ -69,13 +95,17 @@ answer a question about itself and not about the thing that is broken.
 - `lib/voice_assistant_web/lab_socket.ex` — the socket that fixes the stages a
   call runs (LAB-1, LAB-3, LAB-4)
 - `assets/js/lab.js` — the page's client: the text box as input, the pickers,
-  and the panes (LAB-3, LAB-4, LAB-5)
+  the panes and the sections (LAB-3, LAB-4, LAB-5, LAB-16)
+- `lib/voice_assistant/call.ex` — the audio a call keeps for the page that asked
+  for it, and the level it reached (LAB-13, LAB-14, LAB-17)
 
 ## Tests
 
-- `test/voice_assistant/lab_test.exs` (LAB-1, LAB-2, LAB-7, LAB-8) — a page's stages are the ones its socket names and no other stage is opened; the pickers are the vendors and models configuration offers for each stage; and a vendor or model it does not offer is refused with no call started.
-- `test/voice_assistant_web/controllers/lab_controller_test.exs` (LAB-2, LAB-3, LAB-4, LAB-6, LAB-10) — every page has its own route and the home page lists them; a page whose first stage is detection carries the microphone control and a page whose first stage is the model or synthesis carries a text box; a page that runs synthesis carries the audio player and the others do not; and a page carries the log pane.
-- `test/voice_assistant_web/lab_socket_test.exs` (LAB-1, LAB-4, LAB-5, LAB-9) — a call on a lab socket runs its stages and no others, audio arrives only when synthesis is one of them, a choice made on the page reaches the call, and the configuration is the same afterwards.
+- `test/voice_assistant/lab_test.exs` (LAB-1, LAB-2, LAB-7, LAB-8, LAB-13, LAB-14, LAB-17) — a page's stages are the ones its socket names and no other stage is opened; the pickers are the vendors and models configuration offers for each stage; a vendor or model it does not offer is refused with no call started; the recording page's call is given the audio speech to text was fed, frame for frame, with its length and its loudest sample; a capture is cut at `:capture_max_ms` and says so; and a page that asks for no capture is sent none.
+- `test/voice_assistant_web/controllers/lab_controller_test.exs` (LAB-2, LAB-3, LAB-4, LAB-6, LAB-10, LAB-12) — every page has its own route and the home page lists them; a page whose first stage is detection carries the microphone control and a page whose first stage is the model or synthesis carries a text box; a page that runs synthesis carries the audio player and the others do not; a page carries the log pane; and the recording page carries the pane its sections are shown in, which no other page does.
+- `test/voice_assistant_web/lab_socket_test.exs` (LAB-1, LAB-4, LAB-5, LAB-9, LAB-15) — a call on a lab socket runs its stages and no others, audio arrives only when synthesis is one of them, a choice made on the page reaches the call, the configuration is the same afterwards, and a capture reaches the page as a JSON control message carrying the frames the stage was fed and never as a binary frame.
 - No test: LAB-11 — that the lab drives the same call process, detector and
   stage handles as the full page is the shape of the code rather than a
   behaviour a test can see: the lab's own tests run those same modules.
+- No test: LAB-16 — playing a section and saving it are the browser's, and
+  testing them needs a browser (XPORT-7).

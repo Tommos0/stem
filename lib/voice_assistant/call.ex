@@ -17,7 +17,7 @@ defmodule VoiceAssistant.Call do
 
   use GenServer, restart: :temporary
 
-  alias VoiceAssistant.{CallLog, Pipeline, Providers, Tools, Utterance, VAD}
+  alias VoiceAssistant.{Audio, CallLog, Pipeline, Providers, Tools, Utterance, VAD}
   alias VoiceAssistant.Speech.STT
 
   @registry VoiceAssistant.CallRegistry
@@ -106,7 +106,12 @@ defmodule VoiceAssistant.Call do
       tts_settings: tts,
       tool_settings: tool_settings,
       stt: nil,
-      stt_tag: nil
+      stt_tag: nil,
+      # The page's ask for the audio this stage is fed, and the utterance's audio
+      # as it is kept for it (LAB-13, LAB-14, LAB-17).
+      capture?: Keyword.get(opts, :capture, false),
+      capture: nil,
+      capture_max_bytes: capture_bytes(settings)
     }
 
     {:ok, sup} = DynamicSupervisor.start_link(strategy: :one_for_one)
@@ -184,7 +189,12 @@ defmodule VoiceAssistant.Call do
 
     # The turn's transcript is what starts the reply (PIPE-9); a call with
     # nothing to answer with — no reply stage — is over with this turn.
-    {:noreply, if(state.utterance_pid, do: ask(state, text), else: turn_over(state))}
+    state = if(state.utterance_pid, do: ask(state, text), else: turn_over(state))
+
+    # A page that asked for this stage's input is given it with the hypothesis it
+    # produced (LAB-13) — after the reply is under way, so that what a page asked
+    # to be shown is never what holds the answer's first audio back (LAT-1).
+    {:noreply, send_capture(state, text)}
   end
 
   # What the stage asked its vendor, and with how much audio (LOG-1).
@@ -281,8 +291,9 @@ defmodule VoiceAssistant.Call do
       |> Map.merge(%{state: :listening, buffer: buffer, pending: []})
       |> notify_state()
 
-    Enum.each(Enum.reverse(buffer), &push(state, &1))
-    state
+    # The pre-roll is the stage's first audio and so the page's first frames of
+    # the utterance, in the same order (LAB-13).
+    Enum.reduce(Enum.reverse(buffer), state, fn frame, state -> push(state, frame) end)
   end
 
   defp speech_end(%{state: :listening} = state) do
@@ -451,11 +462,19 @@ defmodule VoiceAssistant.Call do
     # anything — the audio of a call with no speech to text is detected and
     # dropped.
     if :stt in state.stages do
-      open_stt(state)
+      state |> new_capture() |> open_stt()
     else
       state
     end
   end
+
+  # An utterance's capture is its own: a stage is opened for one utterance and
+  # closed with it, so what an earlier utterance was fed is not this one's input
+  # (LAB-13, PROV-3).
+  defp new_capture(%{capture?: false} = state), do: %{state | capture: nil}
+
+  defp new_capture(state),
+    do: %{state | capture: %{frames: [], bytes: 0, peak: 0.0, truncated: false}}
 
   defp open_stt(state) do
     tag = make_ref()
@@ -477,7 +496,79 @@ defmodule VoiceAssistant.Call do
 
   defp push(%{stt: stt} = state, frame) do
     STT.push(stt, frame)
-    state
+    keep(state, frame)
+  end
+
+  # What the stage is being fed, kept for the page that asked for it: the frames
+  # in the order they go, up to `:capture_max_ms` of audio, and the section says
+  # when the rest of an utterance was left out (LAB-13, LAB-17).
+  defp keep(%{capture: nil} = state, _frame), do: state
+
+  defp keep(%{capture: capture, capture_max_bytes: max} = state, frame) do
+    size = byte_size(frame)
+
+    cond do
+      capture.truncated ->
+        state
+
+      capture.bytes + size > max ->
+        %{state | capture: %{capture | truncated: true}}
+
+      true ->
+        # The frame's own peak is read as it is kept, rather than the whole
+        # utterance's in one go when it ends: it is a few microseconds a frame
+        # here and a pass over everything at once there, and the utterance ends
+        # on the path from the final hypothesis to the answer's first audio
+        # (LAT-1).
+        capture = %{
+          capture
+          | frames: [frame | capture.frames],
+            bytes: capture.bytes + size,
+            peak: max(capture.peak, Audio.peak(frame))
+        }
+
+        %{state | capture: capture}
+    end
+  end
+
+  # A call keeps a capture only because the page it was started for asked for one
+  # (LAB-14), and `:capture_max_ms` is how much of an utterance it may hold
+  # (LAB-17).
+  defp capture_bytes(settings) do
+    rate = Keyword.get(settings, :sample_rate, 16_000)
+    div(rate * 2 * Keyword.get(settings, :capture_max_ms, 15_000), 1000)
+  end
+
+  # An utterance's audio as the stage was fed it, sent to the page that asked for
+  # it with the hypothesis it produced — and with none when the utterance was
+  # abandoned before a final, which is itself what the page is looking at
+  # (LAB-13). The capture is the page's, not the stage's: it is sent here and
+  # never read again.
+  defp send_capture(state, transcript \\ nil)
+
+  defp send_capture(%{capture: nil} = state, _transcript), do: state
+
+  defp send_capture(%{capture: %{bytes: 0}} = state, _transcript),
+    do: %{state | capture: nil}
+
+  defp send_capture(state, transcript) do
+    %{frames: frames, bytes: bytes, peak: peak, truncated: truncated} = state.capture
+    rate = state.sample_rate
+
+    notify(
+      state,
+      {:capture,
+       %{
+         audio: frames |> Enum.reverse() |> IO.iodata_to_binary(),
+         ms: div(bytes * 1000, 2 * rate),
+         peak: peak,
+         sample_rate: rate,
+         truncated: truncated,
+         transcript: transcript
+       }}
+    )
+
+    %{state | capture: nil}
   end
 
   # Closing asks the stage for the final hypothesis of the utterance (PROV-3).
@@ -489,10 +580,14 @@ defmodule VoiceAssistant.Call do
   end
 
   # A cancelled utterance abandons its stage rather than asking it for anything
-  # more (PIPE-6).
-  defp stop_stage(%{stt: nil} = state), do: state
+  # more (PIPE-6) — and its capture goes to the page before its stage does: the
+  # audio was fed to speech to text, so it is what the page is to hear again even
+  # though no hypothesis came back (LAB-13).
+  defp stop_stage(state), do: state |> send_capture() |> stop_stream()
 
-  defp stop_stage(%{stt: stt} = state) do
+  defp stop_stream(%{stt: nil} = state), do: state
+
+  defp stop_stream(%{stt: stt} = state) do
     STT.stop(stt)
     %{state | stt: nil, stt_tag: nil}
   end

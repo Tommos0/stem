@@ -13,15 +13,23 @@ defmodule VoiceAssistant.Lab do
   The vendors and models a page offers are the ones `:lab` configuration makes
   available for that stage (LAB-7). A stage with no entry offers no choice and
   the call uses the stage's configured provider (PROV-6).
+
+  One page asks for more than a stage's product: the recording page keeps the
+  audio speech to text was fed, and the call hands it back a section at a time
+  (LAB-12, LAB-13). That is the page's own fact, so it travels in the settings
+  the call is started with and a client cannot ask for it (LAB-14).
   """
 
   @stages [:stt, :llm, :tts]
 
   # The six pages (LAB-2): one per stage and per adjacent pair, in the
-  # pipeline's own order. `:input` is where the page's input comes from
-  # (LAB-3) — a microphone when the first stage is detection, a text box when it
-  # is the model or the voice — and what the page shows is derived from its
-  # stages (`shows/1`), so a page cannot show a stage it does not run (LAB-5).
+  # pipeline's own order, and the recording page (LAB-12) beside them.
+  # `:input` is where the page's input comes from (LAB-3) — a microphone when
+  # the first stage is detection, a text box when it is the model or the voice —
+  # and what the page shows is derived from its stages (`shows/1`), so a page
+  # cannot show a stage it does not run (LAB-5). `:capture` is the page's own
+  # ask for the audio its speech to text was fed (LAB-14), and no page but the
+  # recording page makes it.
   @pages [
     %{
       id: "detection",
@@ -38,6 +46,15 @@ defmodule VoiceAssistant.Lab do
         "The detector and the transcription: the hypothesis rolling while you speak, and the final when you stop.",
       stages: [:stt],
       input: :microphone
+    },
+    %{
+      id: "recording",
+      name: "Recording",
+      description:
+        "The microphone and the transcription, with the audio speech to text was given: each utterance exactly as the recogniser received it, beside what it made of it.",
+      stages: [:stt],
+      input: :microphone,
+      capture: true
     },
     %{
       id: "stt-llm",
@@ -76,7 +93,7 @@ defmodule VoiceAssistant.Lab do
 
   @type stage :: :stt | :llm | :tts
   @type input :: :microphone | :text
-  @type show :: :detection | :transcript | :reply | :audio
+  @type show :: :capture | :detection | :transcript | :reply | :audio
 
   @type page :: %{
           id: String.t(),
@@ -86,11 +103,12 @@ defmodule VoiceAssistant.Lab do
           socket: String.t(),
           stages: [stage()],
           input: input(),
+          capture: boolean(),
           shows: [show()]
         }
 
   @doc """
-  Every lab page, in the order the pipeline's stages run (LAB-2).
+  Every lab page, in the order the pipeline's stages run (LAB-2, LAB-12).
   """
   @spec pages() :: [page()]
   def pages, do: Enum.map(@pages, &page_map/1)
@@ -133,25 +151,43 @@ defmodule VoiceAssistant.Lab do
          {:ok, choices} <- choices_map(choices),
          :ok <- allowed_stages(page, choices),
          {:ok, settings} <- stage_settings(page, choices) do
-      {:ok, Keyword.put(settings, :stages, page.stages)}
+      # The page's stages and whether it asked for a capture are the page's own
+      # and not the caller's (LAB-1, LAB-14).
+      {:ok,
+       Keyword.merge(settings,
+         stages: page.stages,
+         capture: Map.get(page, :capture, false)
+       )}
     end
   end
 
   ## the pages
 
   defp page_map(%{id: id} = page) do
-    page
-    |> Map.put(:route, "/lab/" <> id)
-    |> Map.put(:socket, "/lab/" <> id <> "/socket")
-    |> Map.put(:shows, shows(page.stages))
+    page =
+      page
+      |> Map.put(:route, "/lab/" <> id)
+      |> Map.put(:socket, "/lab/" <> id <> "/socket")
+      |> Map.put(:capture, Map.get(page, :capture, false))
+
+    Map.put(page, :shows, shows(page))
   end
 
   # What the page shows is its stages' products, and nothing else (LAB-5): the
   # detection of a page that runs no stage, the transcript of a page that
   # transcribes, the reply of a page with a model in it and the audio of a page
-  # that speaks.
-  defp shows([]), do: [:detection]
-  defp shows(stages), do: Enum.map(stages, &Map.fetch!(@shows, &1))
+  # that speaks. A page that asked for its speech to text input shows that too,
+  # in front of them: it is what the pipeline was given rather than a product of
+  # a stage in it (LAB-13).
+  defp shows(page) do
+    products =
+      case page.stages do
+        [] -> [:detection]
+        stages -> Enum.map(stages, &Map.fetch!(@shows, &1))
+      end
+
+    if Map.get(page, :capture, false), do: [:capture | products], else: products
+  end
 
   ## what configuration offers (LAB-7)
 

@@ -74,6 +74,13 @@
         </div>
       <% end %>
 
+      <%= if :capture in @page.shows do %>
+        <p class="mt-6 text-xs tracking-wide text-base-content/40 uppercase">
+          what speech to text was given
+        </p>
+        <div id="lab-captures" class="mt-1 space-y-2"></div>
+      <% end %>
+
       <p
         id="lab-shows"
         data-shows={Enum.join(@page.shows, ",")}

@@ -48,6 +48,21 @@ defmodule VoiceAssistantWeb.SocketEvents do
   def encode({:log, %{at: at, kind: kind, text: text}}),
     do: %{type: "log", at: at, kind: kind, text: text}
 
+  # What the recording page hears again (LAB-13, LAB-15): the audio speech to
+  # text was fed, as the bytes it was fed, in a control message. It is never an
+  # audio frame, which only a page that runs synthesis is written (LAB-4).
+  def encode({:capture, %{audio: audio} = capture}) do
+    %{
+      type: "capture",
+      ms: Map.get(capture, :ms),
+      peak: Map.get(capture, :peak),
+      sample_rate: Map.get(capture, :sample_rate),
+      truncated: Map.get(capture, :truncated, false),
+      transcript: Map.get(capture, :transcript),
+      audio: Base.encode64(audio)
+    }
+  end
+
   def encode({:error, reason}) when is_binary(reason), do: %{type: "error", error: reason}
   def encode({:error, reason}), do: %{type: "error", error: inspect(reason)}
   def encode(other), do: %{type: "event", event: inspect(other)}

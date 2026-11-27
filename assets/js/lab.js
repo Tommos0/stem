@@ -5,12 +5,15 @@
 // PCM16 16 kHz mono both ways (XPORT-2, XPORT-3), a JSON control channel beside
 // them, and the call's own log (LOG-5, LOG-6).
 //
-// Two things are the page's own. Its input (LAB-3): a page whose first stage is
-// detection captures the microphone through the same worklet the call page uses
-// (XPORT-7), and a page that starts at the model or the voice takes a text box.
-// Its audio (LAB-4): only a page that runs synthesis is written a frame, and it
-// plays through an <audio> element fed by a MediaStreamAudioDestinationNode so
-// the page's own volume control works.
+// Three things are the page's own. Its input (LAB-3): a page whose first stage
+// is detection captures the microphone through the same worklet the call page
+// uses (XPORT-7), and a page that starts at the model or the voice takes a text
+// box. Its audio (LAB-4): only a page that runs synthesis is written a frame,
+// and it plays through an <audio> element fed by a MediaStreamAudioDestinationNode
+// so the page's own volume control works. And, on the recording page, the audio
+// speech to text was fed (LAB-12, LAB-13): a section per utterance, played when
+// its play button is clicked and never as it arrives (LAB-16), from a control
+// message and never a frame (LAB-15).
 //
 // Nothing here resamples. The capture asks its AudioContext for the transport's
 // own rate and the playback builds a buffer at that rate, letting the context
@@ -46,6 +49,8 @@ export function mountLab() {
   const outputEl = document.getElementById("lab-output")
   const audioEl = document.getElementById("lab-audio")
   const logEl = document.getElementById("lab-log")
+  // The pane a capture is shown in, which only the recording page has (LAB-12).
+  const capturesEl = document.getElementById("lab-captures")
 
   let ws = null
   let ctx = null
@@ -55,6 +60,8 @@ export function mountLab() {
   let player = null // the node the <audio> element plays
   let sources = []
   let nextPlayTime = 0
+  let sections = [] // the captures the page has been given, oldest first
+  let sectionSources = [] // what is playing one back, if anything is
   let running = false
   let pending = [] // messages to send as soon as the socket is open
 
@@ -127,6 +134,20 @@ export function mountLab() {
   // page's own stop — and not when a turn ends (XPORT-10): what is queued is
   // the lead the server wrote the frames with, and playing it out is what makes
   // a reply's audio continuous.
+  // A section's playback is dropped when the page stops the call or starts
+  // another one: it is the page's own, and not part of the reply's thread
+  // (XPORT-10).
+  const stopSectionPlayback = () => {
+    for (const source of sectionSources) {
+      try {
+        source.stop()
+      } catch (_error) {
+        /* already ended */
+      }
+    }
+    sectionSources = []
+  }
+
   const stopPlayback = () => {
     for (const source of sources) {
       try {
@@ -169,6 +190,151 @@ export function mountLab() {
     sources.push(source)
   }
 
+  // The audio context the page plays through: the call's own while a call is
+  // running, and one of its own for a section played after the call was stopped
+  // — a click either way, which is the gesture a browser needs (LAB-16).
+  const ensureContext = () => {
+    if (!ctx) {
+      try {
+        ctx = new AudioContext({sampleRate: SAMPLE_RATE})
+      } catch (_error) {
+        ctx = new AudioContext()
+      }
+    }
+    if (ctx.state === "suspended") ctx.resume()
+    return ctx
+  }
+
+  // The capture's audio is base64 PCM16 (LAB-15): the frames speech to text was
+  // fed, in the order it was fed them, which is what makes it the same input the
+  // vendor saw rather than a second recording of the room.
+  const decodePcm = (base64) => {
+    const binary = window.atob(base64)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+    return new Int16Array(bytes.buffer)
+  }
+
+  // The section as a file of its own (LAB-16): a WAV container around the same
+  // PCM the recogniser was handed, so what was heard can be played by anything,
+  // kept, or sent on.
+  const wavBlob = (pcm, rate) => {
+    const audio = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength)
+    const header = new DataView(new ArrayBuffer(44))
+    const text = (at, value) => {
+      for (let i = 0; i < value.length; i++) header.setUint8(at + i, value.charCodeAt(i))
+    }
+    text(0, "RIFF")
+    header.setUint32(4, 36 + audio.length, true)
+    text(8, "WAVE")
+    text(12, "fmt ")
+    header.setUint32(16, 16, true)
+    header.setUint16(20, 1, true) // PCM
+    header.setUint16(22, 1, true) // mono
+    header.setUint32(24, rate, true)
+    header.setUint32(28, rate * 2, true)
+    header.setUint16(32, 2, true)
+    header.setUint16(34, 16, true)
+    text(36, "data")
+    header.setUint32(40, audio.length, true)
+    return new Blob([header.buffer, audio], {type: "audio/wav"})
+  }
+
+  // Playing one back is the user's click and nothing else (LAB-16): a page that
+  // played every utterance as it arrived would be speaking over the next one,
+  // and what it is for is hearing one of them again.
+  const playSection = (section) => {
+    const context = ensureContext()
+    stopSectionPlayback()
+    const audio = context.createBuffer(1, section.pcm.length, section.sampleRate)
+    const channel = audio.getChannelData(0)
+    for (let i = 0; i < section.pcm.length; i++) channel[i] = section.pcm[i] / 32768
+
+    const source = context.createBufferSource()
+    source.buffer = audio
+    source.connect(player || context.destination)
+    source.onended = () => {
+      sectionSources = sectionSources.filter((s) => s !== source)
+    }
+    source.start()
+    sectionSources.push(source)
+  }
+
+  // One section: what speech to text was fed and what it made of it, with the
+  // audio played from the button and savable as a file (LAB-13, LAB-16). The
+  // line says how much audio there was, how close it came to the end of its
+  // range — a quiet headset and a clipped one fail a recogniser differently —
+  // and when the page's own limit cut the rest of the utterance off (LAB-17).
+  const sectionRow = (section, index) => {
+    const row = document.createElement("div")
+    row.className = "rounded-box bg-base-300 p-2 font-mono text-xs"
+    row.dataset.section = String(index + 1)
+
+    const head = document.createElement("div")
+    head.className = "flex flex-wrap items-center gap-3"
+
+    const play = document.createElement("button")
+    play.type = "button"
+    play.className = "btn btn-xs"
+    play.textContent = "play"
+    play.addEventListener("click", () => playSection(section))
+
+    const save = document.createElement("a")
+    save.className = "link"
+    save.href = section.url
+    save.download = `section-${index + 1}.wav`
+    save.textContent = "save"
+
+    const facts = document.createElement("span")
+    facts.className = "text-base-content/50"
+    facts.textContent =
+      `${section.ms} ms · peak ${section.peak.toFixed(3)} · ${section.sampleRate} Hz` +
+      (section.truncated ? " · the rest of it was cut" : "")
+
+    head.append(play, save, facts)
+    row.append(head)
+
+    const said = document.createElement("div")
+    said.className = "mt-1 whitespace-pre-wrap text-base-content/80"
+    said.textContent =
+      section.transcript === null || section.transcript === undefined
+        ? "(no hypothesis: the utterance was abandoned before a final)"
+        : `stt: ${section.transcript}`
+    row.append(said)
+
+    return row
+  }
+
+  const renderSections = () => {
+    if (!capturesEl) return
+    capturesEl.textContent = ""
+    sections.forEach((section, index) => capturesEl.append(sectionRow(section, index)))
+  }
+
+  // A section arrives when the utterance is over: the frames speech to text was
+  // fed, its hypothesis when there is one, and the numbers above (LAB-13).
+  const addSection = (message) => {
+    if (!capturesEl) return
+    const section = {
+      pcm: decodePcm(message.audio),
+      ms: message.ms,
+      peak: message.peak,
+      sampleRate: message.sample_rate,
+      truncated: message.truncated === true,
+      transcript: message.transcript,
+    }
+    section.url = URL.createObjectURL(wavBlob(section.pcm, section.sampleRate))
+    sections = sections.concat([section])
+    renderSections()
+  }
+
+  const clearSections = () => {
+    stopSectionPlayback()
+    for (const section of sections) URL.revokeObjectURL(section.url)
+    sections = []
+    if (capturesEl) capturesEl.textContent = ""
+  }
+
   const onMessage = (event) => {
     if (typeof event.data !== "string") {
       play(event.data)
@@ -187,10 +353,14 @@ export function mountLab() {
         logLines = []
         if (logEl) logEl.textContent = ""
         clearLines()
+        clearSections()
         break
       case "log":
         appendLog(message)
         showProduced(message)
+        break
+      case "capture":
+        addSection(message)
         break
       case "state":
         setState(message.state)
@@ -340,15 +510,14 @@ export function mountLab() {
   const start = async () => {
     // The context is created in the click that starts the call, which is the
     // gesture a browser needs before it will play anything.
-    try {
-      ctx = new AudioContext({sampleRate: SAMPLE_RATE})
-    } catch (_error) {
-      ctx = new AudioContext()
-    }
+    ensureContext()
 
     if (!ctx.audioWorklet && page.input === "microphone") return cannotCapture("this browser has no AudioWorklet")
 
-    if (runs("tts")) await openPlayer()
+    // The player is opened for what the page plays: the reply on a page that
+    // speaks, and the sections on a page that was given a capture (LAB-4,
+    // LAB-16). A page that does neither has no element to open it with.
+    if (runs("tts") || capturesEl) await openPlayer()
     openSocket()
     if (page.input === "microphone") await startCapture()
 
@@ -365,6 +534,7 @@ export function mountLab() {
     }
     pending = []
     stopPlayback()
+    stopSectionPlayback()
     if (worklet) worklet.port.onmessage = null
     if (mute) mute.disconnect()
     if (stream) for (const track of stream.getTracks()) track.stop()

@@ -12,7 +12,9 @@ defmodule VoiceAssistantWeb.LabSocket do
   It is the call page's socket with two differences. A page whose first stage
   is detection takes audio in and a page whose first stage is the model or the
   voice takes a text message (LAB-3). And only a page that runs synthesis is
-  written audio (LAB-4): the other pages' calls send control events alone.
+  written audio (LAB-4): the other pages' calls send control events alone — a
+  capture, which is the audio a page asked for the stage to be given, among them
+  (LAB-13, LAB-15).
   """
 
   @behaviour Phoenix.Socket.Transport

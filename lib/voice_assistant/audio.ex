@@ -23,6 +23,25 @@ defmodule VoiceAssistant.Audio do
     end
   end
 
+  @doc """
+  The loudest sample in a frame or in a stretch of audio, 0.0 to 1.0
+  (`specs/lab.md`, LAB-13).
+
+  Where `rms/1` is the level a detector's threshold is read against, this is how
+  a clipping microphone is told from a very quiet one: a level says how loud the
+  audio was on average, and a peak says how close it came to the end of its
+  range — and a recogniser fails differently at one end than at the other.
+  """
+  @spec peak(binary()) :: float()
+  def peak(audio) when is_binary(audio) do
+    loudest =
+      for <<sample::signed-little-16 <- audio>>, reduce: 0 do
+        acc -> max(acc, abs(sample))
+      end
+
+    loudest / 32_768
+  end
+
   @doc "How many bytes one frame of `ms` holds."
   def frame_bytes(sample_rate, ms), do: div(sample_rate * ms, 1000) * 2
 
