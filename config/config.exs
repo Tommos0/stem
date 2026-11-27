@@ -83,6 +83,11 @@ config :voice_assistant, :voice,
   # control message a capture is sent in — the audio is base64 in JSON and not
   # a frame, which only a page that runs synthesis is written (LAB-4, LAB-15).
   capture_max_ms: 15_000,
+  # How much of a call's inbound audio one level sample covers, and how the trace
+  # page places it (LAB-24).
+  trace_sample_ms: 100,
+  # How many level samples a page keeps (LAB-26).
+  trace_samples: 500,
   # What the assistant is told it is, which is the first message of every turn's
   # request (PIPE-9).
   system_prompt:

@@ -45,8 +45,26 @@ defmodule VoiceAssistantWeb.SocketEvents do
   def encode({:timing, first_audio_ms}), do: %{type: "timing", first_audio_ms: first_audio_ms}
   def encode({:call_end, reason}), do: %{type: "call_end", reason: to_string(reason)}
 
-  def encode({:log, %{at: at, kind: kind, text: text}}),
-    do: %{type: "log", at: at, kind: kind, text: text}
+  # A line carries the source of its event and the figures it is about (LOG-8,
+  # LOG-9) beside its time, its kind and its text. Read with `Map.get`, so that a
+  # line a socket is handed without them is still a line the page is sent rather
+  # than an encoder that raises on it.
+  def encode({:log, %{at: at, kind: kind, text: text} = line}) do
+    %{
+      type: "log",
+      at: at,
+      source: Map.get(line, :source),
+      kind: kind,
+      text: text,
+      figures: Map.get(line, :figures, %{})
+    }
+  end
+
+  # The level of the inbound audio, one sample per `:trace_sample_ms` of it
+  # (LAB-24), for the page that asked: a control message like any other, JSON and
+  # never a binary frame, which only a page that runs synthesis is written
+  # (LAB-4, LAB-25).
+  def encode({:levels, %{samples: samples}}), do: %{type: "levels", samples: samples}
 
   # What the recording page hears again (LAB-13, LAB-15): the audio speech to
   # text was fed, as the bytes it was fed, in a control message. It is never an

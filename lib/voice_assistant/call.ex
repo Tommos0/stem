@@ -111,7 +111,12 @@ defmodule VoiceAssistant.Call do
       # as it is kept for it (LAB-13, LAB-14, LAB-17).
       capture?: Keyword.get(opts, :capture, false),
       capture: nil,
-      capture_max_bytes: capture_bytes(settings)
+      capture_max_bytes: capture_bytes(settings),
+      # The page's ask for the level of its inbound audio, and the window of
+      # frames collected towards the sample it is sent (LAB-24).
+      levels?: Keyword.get(opts, :levels, false),
+      trace_sample_ms: Keyword.get(settings, :trace_sample_ms, 100),
+      level_window: empty_window()
     }
 
     {:ok, sup} = DynamicSupervisor.start_link(strategy: :one_for_one)
@@ -135,7 +140,7 @@ defmodule VoiceAssistant.Call do
   end
 
   def handle_cast(:close, state),
-    do: {:stop, :normal, state |> cancel_utterance() |> stop_stage()}
+    do: {:stop, :normal, state |> flush_levels() |> cancel_utterance() |> stop_stage()}
 
   @impl true
   def handle_info({:utterance_audio, ref, frame}, %{utterance: ref} = state) do
@@ -165,7 +170,7 @@ defmodule VoiceAssistant.Call do
 
   def handle_info(:idle_timeout, state) do
     if state.state == :idle do
-      state = log(state, "call_end", "idle timeout")
+      state = log(state, "call", "call_end", "idle timeout", %{reason: "idle timeout"})
       notify(state, {:call_end, :idle_timeout})
       {:stop, :normal, stop_stage(state)}
     else
@@ -179,12 +184,17 @@ defmodule VoiceAssistant.Call do
   # from a stage the call has moved on from is not the call's business.
   def handle_info({tag, {:partial, text}}, %{stt_tag: tag} = state) do
     notify(state, {:partial, %{transcript: text}})
-    {:noreply, log(state, "stt", "partial #{inspect(text)}")}
+    figures = stage_figures(:stt, state) |> Map.merge(hypothesis("partial", text))
+    {:noreply, log(state, "stt", "stt", "partial #{inspect(text)}", figures)}
   end
 
   def handle_info({tag, {:final, text}}, %{stt_tag: tag} = state) do
     notify(state, {:final, %{transcript: text}})
-    state = log(%{state | stt: nil, stt_tag: nil}, "stt", "final #{inspect(text)}")
+    figures = stage_figures(:stt, state) |> Map.merge(hypothesis("final", text))
+
+    state =
+      log(%{state | stt: nil, stt_tag: nil}, "stt", "stt", "final #{inspect(text)}", figures)
+
     state = measure_stt(state)
 
     # The turn's transcript is what starts the reply (PIPE-9); a call with
@@ -201,7 +211,8 @@ defmodule VoiceAssistant.Call do
   def handle_info({tag, {:request, %{kind: kind, audio_ms: ms}}}, %{stt_tag: tag} = state) do
     # The final request is what the stage's own budget is measured from (LAT-4).
     state = if kind == :final, do: stamp(state, :stt_request_at), else: state
-    {:noreply, log(state, "stt", "#{kind} request, #{ms} ms of audio")}
+    figures = stage_figures(:stt, state) |> Map.merge(%{request: to_string(kind), audio_ms: ms})
+    {:noreply, log(state, "stt", "stt", "#{kind} request, #{ms} ms of audio", figures)}
   end
 
   # A stage that failed is stopped rather than merely forgotten: left running
@@ -209,7 +220,8 @@ defmodule VoiceAssistant.Call do
   # call, invisibly, which is how one failure becomes a rate limit (PROV-7,
   # PROV-9, PIPE-6).
   def handle_info({tag, {:error, reason}}, %{stt_tag: tag} = state) do
-    state = state |> stop_stage() |> log("error", inspect(reason))
+    figures = stage_figures(:stt, state) |> Map.merge(%{reason: inspect(reason)})
+    state = state |> stop_stage() |> log("stt", "error", inspect(reason), figures)
     notify(state, {:error, reason})
 
     # A turn that was waiting for this stage's final has nothing to answer
@@ -223,14 +235,24 @@ defmodule VoiceAssistant.Call do
 
   defp frame(state, frame) do
     {vad, event} = VAD.push(state.vad, frame)
-    state = %{state | vad: vad}
+    state = %{state | vad: vad} |> measure_level(frame)
 
     case event do
       :speech_start ->
-        state |> log("speech", "start, level #{CallLog.level(vad.level)}") |> speech_start(frame)
+        state
+        |> log("detector", "speech", "start, level #{CallLog.level(vad.level)}", %{
+          event: "start",
+          level: vad.level
+        })
+        |> speech_start(frame)
 
       :speech_end ->
-        state |> log("speech", "end, level #{CallLog.level(vad.level)}") |> speech_end()
+        state
+        |> log("detector", "speech", "end, level #{CallLog.level(vad.level)}", %{
+          event: "end",
+          level: vad.level
+        })
+        |> speech_end()
 
       :none ->
         collect(state, frame)
@@ -313,7 +335,10 @@ defmodule VoiceAssistant.Call do
     state
     |> Map.merge(%{buffer: [], pending: []})
     |> stop_stage()
-    |> log("utterance", "discarded, #{VAD.spoken_ms(state.vad)} ms of speech")
+    |> log("detector", "utterance", "discarded, #{VAD.spoken_ms(state.vad)} ms of speech", %{
+      spoken_ms: VAD.spoken_ms(state.vad),
+      min_utterance_ms: state.min_utterance_ms
+    })
   end
 
   defp end_of_speech(state) do
@@ -428,7 +453,10 @@ defmodule VoiceAssistant.Call do
         |> arm_idle()
 
       ms = first_audio_ms(state)
-      state = log(state, "timing", if(ms, do: "#{ms} ms to first audio", else: "no first audio"))
+      text = if(ms, do: "#{ms} ms to first audio", else: "no first audio")
+
+      # A turn with no audio to time has no figure to carry (LOG-9).
+      state = log(state, "call", "timing", text, if(ms, do: %{first_audio_ms: ms}, else: %{}))
 
       send(state.socket, {:voice, {:timing, ms}})
       state
@@ -441,7 +469,12 @@ defmodule VoiceAssistant.Call do
   # streams are children of it, so a barge-in closes both rather than leaving
   # one to be read later.
   defp interrupt(state, reason) do
-    state = log(state, "barge_in", "spoken over while #{state.state}")
+    state =
+      log(state, "detector", "barge_in", "spoken over while #{state.state}", %{
+        level: state.vad.level,
+        from: to_string(state.state)
+      })
+
     state = cancel_utterance(state)
 
     if state.state == :speaking, do: notify(state, {:interrupted, %{reason: reason}})
@@ -482,11 +515,17 @@ defmodule VoiceAssistant.Call do
     case STT.open(state.stt_provider, self(), tag, state.stt_settings) do
       {:ok, stt} ->
         state
-        |> log("stt", "open #{inspect(state.stt_provider)}, #{state.stt_settings[:model]}")
+        |> log(
+          "stt",
+          "stt",
+          "open #{inspect(state.stt_provider)}, #{state.stt_settings[:model]}",
+          stage_figures(:stt, state)
+        )
         |> Map.merge(%{stt: stt, stt_tag: tag})
 
       {:error, message} ->
-        state = log(state, "stt", "open failed: #{message}")
+        figures = stage_figures(:stt, state) |> Map.merge(%{failed: message})
+        state = log(state, "stt", "stt", "open failed: #{message}", figures)
         notify(state, {:error, {:stt, message}})
         %{state | stt: nil, stt_tag: nil}
     end
@@ -576,7 +615,7 @@ defmodule VoiceAssistant.Call do
 
   defp close_stage(%{stt: stt} = state) do
     STT.close(stt)
-    log(state, "stt", "close")
+    log(state, "stt", "stt", "close", stage_figures(:stt, state))
   end
 
   # A cancelled utterance abandons its stage rather than asking it for anything
@@ -596,23 +635,39 @@ defmodule VoiceAssistant.Call do
 
   defp reply(state, {:delta, text}) do
     notify(state, {:reply, %{text: text}})
-    log(state, "reply", inspect(text))
+    figures = stage_figures(:llm, state) |> Map.merge(characters(text))
+    log(state, "llm", "reply", inspect(text), figures)
   end
 
-  defp reply(state, {:clause, text}), do: log(state, "clause", inspect(text))
+  defp reply(state, {:clause, text}) do
+    figures = stage_figures(:llm, state) |> Map.merge(characters(text))
+    log(state, "llm", "clause", inspect(text), figures)
+  end
 
-  defp reply(state, {:spoken, text, bytes}),
-    do: log(state, "tts", "spoken #{inspect(text)}, #{bytes} bytes")
+  # What a clause's audio is in milliseconds: its bytes at the call's own rate,
+  # 32 of them to the millisecond at 16 kHz PCM16 (LOG-9).
+  defp reply(state, {:spoken, text, bytes}) do
+    per_ms = div(2 * state.sample_rate, 1000)
+
+    figures =
+      stage_figures(:tts, state)
+      |> Map.merge(characters(text))
+      |> Map.merge(%{bytes: bytes, audio_ms: div(bytes, per_ms)})
+
+    log(state, "tts", "tts", "spoken #{inspect(text)}, #{bytes} bytes", figures)
+  end
 
   defp reply(state, {:tool_call, call}) do
     notify(state, {:tool, %{name: call.name, arguments: call.arguments}})
-    log(state, "tool", "call #{call.name}")
+    figures = stage_figures(:llm, state) |> Map.merge(%{name: call.name})
+    log(state, "llm", "tool", "call #{call.name}", figures)
   end
 
   # LOG-1: what the tool answered and how long it took — a line of its own, so
   # the page shows what a turn did rather than only what it asked for.
   defp reply(state, {:tool_result, %{name: name, ms: ms, result: result}}) do
-    log(state, "tool", "result #{name}, #{ms} ms: #{inspect(result)}")
+    figures = stage_figures(:llm, state) |> Map.merge(%{name: name, ms: ms})
+    log(state, "llm", "tool", "result #{name}, #{ms} ms: #{inspect(result)}", figures)
   end
 
   # LAT-4: a stage that took longer than its own budget is measured and logged,
@@ -622,7 +677,7 @@ defmodule VoiceAssistant.Call do
     case Pipeline.violation(stage, state.turn, ms, state.voice) do
       {:over, text} ->
         Logger.warning(text)
-        log(state, "violation", text)
+        log(state, "call", "violation", text)
 
       :ok ->
         state
@@ -631,7 +686,7 @@ defmodule VoiceAssistant.Call do
 
   defp reply(state, {:error, reason}) do
     notify(state, {:error, reason})
-    log(state, "error", inspect(reason))
+    log(state, "call", "error", inspect(reason), %{reason: inspect(reason)})
   end
 
   defp reply(state, {:done, _reason}), do: state
@@ -646,22 +701,102 @@ defmodule VoiceAssistant.Call do
     end
   end
 
+  ## the level of the inbound audio (LAB-24)
+
+  # One sample per `:trace_sample_ms` of inbound audio, for the page that asked
+  # for them: the loudest level of the frames the window covers, how many frames
+  # that is, and when the window's first frame arrived. The level is the one the
+  # detector has just measured (LOG-3), and the window is counted from each
+  # frame's own length rather than from a configured frame size, because the
+  # transport allows frames up to 100 ms (XPORT-2). A sample is a message to the
+  # socket like any other control event (LOG-4): the audio is neither delayed nor
+  # read again, and nothing waits on it (LAB-29, LAT-1, LAT-2).
+  defp measure_level(%{levels?: false} = state, _frame), do: state
+
+  defp measure_level(state, frame) do
+    window = state.level_window
+
+    window = %{
+      frames: window.frames + 1,
+      ms: window.ms + div(byte_size(frame) * 1000, 2 * state.sample_rate),
+      peak: max(window.peak, state.vad.level),
+      at: window.at || now()
+    }
+
+    if window.ms >= state.trace_sample_ms do
+      notify(state, {:levels, %{samples: [sample(window, state)]}})
+      %{state | level_window: empty_window()}
+    else
+      %{state | level_window: window}
+    end
+  end
+
+  # The tail of a call: the window still open when the call closes is short, and
+  # a trace that stopped one `:trace_sample_ms` before the end would not show it.
+  # A window with no frames in it is never sent.
+  defp flush_levels(%{level_window: %{frames: 0}} = state), do: state
+
+  defp flush_levels(state) do
+    notify(state, {:levels, %{samples: [sample(state.level_window, state)]}})
+    %{state | level_window: empty_window()}
+  end
+
+  defp sample(window, state) do
+    %{at: max(window.at - state.started_at, 0), level: window.peak, frames: window.frames}
+  end
+
+  defp empty_window, do: %{frames: 0, ms: 0, peak: 0.0, at: nil}
+
   ## bookkeeping
 
   defp notify_state(state) do
     notify(state, {:state, state.state})
-    log(state, "state", to_string(state.state))
+    log(state, "call", "state", to_string(state.state), %{to: to_string(state.state)})
   end
 
   defp notify(%{socket: socket}, event) when is_pid(socket), do: send(socket, {:voice, event})
   defp notify(_state, _event), do: :ok
 
-  # One line per event for the page's log (LOG-1, LOG-2). Nothing waits on it:
-  # it is a message to the socket like any other control event (LOG-4).
-  defp log(state, kind, text) do
-    notify(state, {:log, CallLog.line(state.started_at, kind, text)})
+  # One line per event for the page's log (LOG-1, LOG-2), carrying the source of
+  # its event (LOG-8) and the figures that event is about (LOG-9). Every figure
+  # comes from the event itself or from the settings the stage was started with
+  # (PROV-6): this is a stash of numbers, never a second reading of the audio,
+  # and nothing waits on it — it is a message to the socket like any other
+  # control event (LOG-4).
+  defp log(state, source, kind, text, figures \\ %{}) do
+    notify(state, {:log, CallLog.line(state.started_at, source, kind, text, figures)})
     state
   end
+
+  # The provider, the model and — for synthesis — the voice a stage is running
+  # with (LOG-9, PROV-6): the settings the call started that stage with, kept on
+  # the state, so a line about the stage costs no lookup, and a stage the call
+  # never started contributes nothing to the line.
+  defp stage_figures(:stt, state), do: stage_figures(state.stt_settings)
+  defp stage_figures(:llm, state), do: stage_figures(state.llm_settings)
+  defp stage_figures(:tts, state), do: stage_figures(state.tts_settings)
+
+  defp stage_figures(settings) do
+    %{
+      provider: provider_figure(settings[:provider]),
+      model: settings[:model],
+      voice: settings[:voice]
+    }
+    |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+    |> Map.new()
+  end
+
+  # A module's name is a string in a message, and a stage that was never started
+  # has no provider to name.
+  defp provider_figure(nil), do: nil
+  defp provider_figure(provider), do: inspect(provider)
+
+  defp characters(text), do: %{characters: String.length(text)}
+
+  # A hypothesis's figures (LOG-9): which one it was, what it heard, and how
+  # long that is.
+  defp hypothesis(kind, text),
+    do: Map.merge(%{hypothesis: kind, transcript: text}, characters(text))
 
   defp stamp(state, key), do: %{state | stamps: Map.put(state.stamps, key, now())}
 

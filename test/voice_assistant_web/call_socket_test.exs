@@ -84,11 +84,18 @@ defmodule VoiceAssistantWeb.CallSocketTest do
     assert %{"type" => "tool", "name" => "get_time", "arguments" => "{}"} = Jason.decode!(tool)
   end
 
-  # LOG-2, LOG-4: a log line is a control frame of its own, carrying its time,
-  # its kind and its text.
-  test "a log line goes back as a control frame (LOG-2, LOG-4)" do
+  # LOG-2, LOG-4, LOG-8, LOG-9: a log line is a control frame of its own,
+  # carrying its time, its source, its kind, its text and its figures.
+  test "a log line goes back as a control frame (LOG-2, LOG-4, LOG-8, LOG-9)" do
     {:ok, state} = CallSocket.init(%{})
-    line = %{at: 42, kind: "speech", text: "start, level 0.070"}
+
+    line = %{
+      at: 42,
+      source: "detector",
+      kind: "speech",
+      text: "start, level 0.070",
+      figures: %{event: "start", level: 0.07}
+    }
 
     assert {:push, {:text, reply}, ^state} =
              CallSocket.handle_info({:voice, {:log, line}}, state)
@@ -96,8 +103,26 @@ defmodule VoiceAssistantWeb.CallSocketTest do
     assert %{
              "type" => "log",
              "at" => 42,
+             "source" => "detector",
              "kind" => "speech",
-             "text" => "start, level 0.070"
+             "text" => "start, level 0.070",
+             "figures" => %{"event" => "start", "level" => 0.07}
+           } = Jason.decode!(reply)
+  end
+
+  # LAB-25: the level of the inbound audio reaches the page as a control message
+  # of its own — a JSON text frame, never an audio frame, which only a page that
+  # runs synthesis is written (LAB-4).
+  test "a level sample goes back as a control frame (LAB-25)" do
+    {:ok, state} = CallSocket.init(%{})
+    sample = %{at: 100, level: 0.194, frames: 5}
+
+    assert {:push, {:text, reply}, ^state} =
+             CallSocket.handle_info({:voice, {:levels, %{samples: [sample]}}}, state)
+
+    assert %{
+             "type" => "levels",
+             "samples" => [%{"at" => 100, "level" => 0.194, "frames" => 5}]
            } = Jason.decode!(reply)
   end
 

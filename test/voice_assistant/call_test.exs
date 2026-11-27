@@ -69,6 +69,13 @@ defmodule VoiceAssistant.CallTest do
     assert_receive {:voice, {:interrupted, %{reason: :barge_in}}}, 500
     assert_receive {:voice, {:state, :listening}}, 500
     assert Call.state(id) == :listening
+
+    # The frames the clause had already written are drained first (they are the
+    # barge-in's — the call drops a frame whose utterance is gone, so nothing
+    # after it is a live stream's), and what is refuted is audio that a stream
+    # still running would have gone on producing (TURN-4, LAT-2).
+    flush_voice()
+
     refute_receive {:voice, {:audio, _}}, 150
   end
 
@@ -361,6 +368,134 @@ defmodule VoiceAssistant.CallTest do
     assert text =~ "to first audio"
   end
 
+  # LOG-8, LOG-9: a line says which part of the call its event came from, and
+  # carries the figures that event is about as the numbers they are rather than
+  # as text a page would have to parse.
+  test "a line carries its source and its figures (LOG-8, LOG-9)" do
+    flush_voice()
+    {id, _pid} = start_stt_call(model: "fake-whisper")
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    lines = log_lines()
+
+    # A source per part of the call that spoke: the detector decided, the stage
+    # transcribed, the model answered, the voice spoke and the call moved
+    # (LOG-8).
+    sources = lines |> Enum.map(& &1.source) |> Enum.uniq() |> Enum.sort()
+    assert sources == ["call", "detector", "llm", "stt", "tts"]
+
+    # And a figure is a key that is a string and a value that is the number the
+    # event's figure is: what lets a page plot one rather than parse it (LOG-9).
+    for %{source: source, figures: figures} <- lines do
+      assert is_binary(source) and source != ""
+      assert is_map(figures)
+
+      assert Enum.all?(figures, fn {key, value} ->
+               is_binary(key) and (is_number(value) or is_binary(value))
+             end)
+    end
+
+    # The onset line's level is the float the detector measured, not the
+    # three-decimal string its text carries (LOG-3, LOG-9).
+    onset = figures_of(lines, "speech", &(&1["event"] == "start"))
+    assert %{"event" => "start", "level" => level} = onset
+    assert is_float(level) and level > 0.0
+
+    # A state line's `to` is a string ...
+    assert %{"to" => "listening"} = figures_of(lines, "state", &(&1["to"] == "listening"))
+
+    # ... a stage's request carries the audio it was sent as an integer, with the
+    # provider and the model that stage was started with (PROV-6, LOG-9) ...
+    request = figures_of(lines, "stt", &(&1["request"] == "final"))
+
+    assert %{
+             "request" => "final",
+             "audio_ms" => audio_ms,
+             "provider" => provider,
+             "model" => "fake-whisper"
+           } = request
+
+    assert is_integer(audio_ms) and audio_ms > 0
+    assert provider == inspect(FakeSTT)
+
+    # ... and a spoken clause carries its length, the audio it produced in bytes
+    # and that in milliseconds, 32 bytes to the millisecond at 16 kHz PCM16.
+    spoken = figures_of(lines, "tts", &(&1["bytes"] != nil))
+    assert %{"characters" => characters, "bytes" => bytes, "audio_ms" => ms} = spoken
+    assert is_integer(characters) and characters > 0
+    assert is_integer(bytes) and bytes > 0
+    assert ms == div(bytes, 32)
+
+    # A line whose event has no figures carries none (LOG-9): a turn with no
+    # audio to time has no time to first audio.
+    {silent, _pid} = start_call(stages: [:llm])
+
+    Call.text(silent, "hello")
+
+    assert_receive {:voice, {:log, %{kind: "timing", text: "no first audio", figures: figures}}},
+                   2_000
+
+    assert figures == %{}
+  end
+
+  # LAB-24: one sample per `:trace_sample_ms` of the audio the call received —
+  # the loudest level of the frames the window covers, how many frames that is,
+  # and when its first frame arrived — and none at all for a page that did not
+  # ask (LAB-9, LAB-14).
+  test "the level samples cover the audio the page asked about (LAB-24)" do
+    {id, _pid} = start_call(levels: true)
+
+    # 100 ms frames, which the transport allows (XPORT-2): the window is counted
+    # from each frame's own length, so one frame is one window and not the four
+    # a configured frame size would make of it.
+    TestAudio.feed(id, TestAudio.tone(100), 100)
+
+    assert_receive {:voice, {:levels, %{samples: [%{at: loud_at, level: level, frames: 1}]}}}, 500
+    assert is_integer(loud_at) and loud_at >= 0
+    assert level > 0.0
+
+    # A window of silence is a sample too, and its level is the silence's.
+    TestAudio.feed(id, TestAudio.silence(100), 100)
+
+    assert_receive {:voice, {:levels, %{samples: [%{at: quiet_at, level: level, frames: 1}]}}},
+                   500
+
+    assert level == 0.0
+    assert quiet_at >= loud_at
+
+    # A call whose page did not ask for the levels is sent none of them.
+    {silent, _pid} = start_call([])
+
+    TestAudio.feed(silent, TestAudio.tone(60))
+    TestAudio.feed(silent, TestAudio.silence(120))
+
+    assert_receive {:voice, {:timing, _ms}}, 2_000
+    refute_received {:voice, {:levels, _}}
+  end
+
+  # LAB-29: a call that was asked for the levels of its inbound audio sends
+  # them, and nothing on the audio path waits on them — the outbound audio keeps
+  # flowing while the samples arrive (LOG-4, LAT-1, LAT-2).
+  test "the level samples arrive while the outbound audio keeps flowing (LAB-29)" do
+    {id, _pid} = start_call(levels: true)
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    # 180 ms of audio in 20 ms frames: the first 100 ms is one sample of the five
+    # frames it covers, with the tone's loudest level.
+    assert_receive {:voice, {:levels, %{samples: [%{at: at, level: level, frames: 5}]}}}, 500
+    assert is_integer(at) and at >= 0
+    assert is_number(level) and level > 0.0
+
+    assert_receive {:voice, {:audio, frame}}, 1000
+    assert byte_size(frame) > 0
+    assert_receive {:voice, {:log, %{kind: "timing", text: text}}}, 2000
+    assert text =~ "to first audio"
+  end
+
   ## the reply
 
   # PIPE-3, PIPE-9: the turn's transcript is what the model is asked, and the
@@ -501,6 +636,15 @@ defmodule VoiceAssistant.CallTest do
     assert Call.state(id) == :listening
 
     assert_receive {:DOWN, ^ref, :process, ^request, _reason}, 1_000
+
+    # Frames the clause in flight had already written are the barge-in's, not
+    # something a live utterance produced afterwards: they are drained here, so
+    # that what is refuted below is what a stream still running would have sent
+    # (PIPE-6). Draining before the barge-in would leave the race in place — a
+    # frame already in the call's mailbox is forwarded and read as audio that
+    # outlived the interruption.
+    flush_voice()
+
     refute_receive {:voice, {:audio, _frame}}, 300
     refute_receive {:voice, {:log, %{kind: "clause"}}}, 300
   end
@@ -785,6 +929,18 @@ defmodule VoiceAssistant.CallTest do
     after
       3_000 ->
         flunk("no timing line arrived; the lines so far were #{inspect(Enum.reverse(acc))}")
+    end
+  end
+
+  # The figures of the first line of the given kind that the match accepts, or a
+  # failure naming the kinds that did arrive.
+  defp figures_of(lines, kind, match) do
+    case Enum.find(lines, &(&1.kind == kind and match.(&1.figures))) do
+      nil ->
+        flunk("no #{kind} line with those figures among #{inspect(Enum.map(lines, & &1.kind))}")
+
+      %{figures: figures} ->
+        figures
     end
   end
 
