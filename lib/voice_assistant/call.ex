@@ -112,6 +112,10 @@ defmodule VoiceAssistant.Call do
       capture?: Keyword.get(opts, :capture, false),
       capture: nil,
       capture_max_bytes: capture_bytes(settings),
+      # How many utterances the call has begun: the number a request's own line
+      # and the capture of its utterance agree on (LAB-30). `:utterance` above is
+      # the one in flight, which is a reference and not a count.
+      utterance_number: 0,
       # The page's ask for the level of its inbound audio, and the window of
       # frames collected towards the sample it is sent (LAB-24).
       levels?: Keyword.get(opts, :levels, false),
@@ -207,11 +211,17 @@ defmodule VoiceAssistant.Call do
     {:noreply, send_capture(state, text)}
   end
 
-  # What the stage asked its vendor, and with how much audio (LOG-1).
+  # What the stage asked its vendor, and with how much audio (LOG-1) — and of
+  # which utterance, which is what puts the request together with the audio it
+  # was given (LAB-30).
   def handle_info({tag, {:request, %{kind: kind, audio_ms: ms}}}, %{stt_tag: tag} = state) do
     # The final request is what the stage's own budget is measured from (LAT-4).
     state = if kind == :final, do: stamp(state, :stt_request_at), else: state
-    figures = stage_figures(:stt, state) |> Map.merge(%{request: to_string(kind), audio_ms: ms})
+
+    figures =
+      stage_figures(:stt, state)
+      |> Map.merge(%{request: to_string(kind), audio_ms: ms, utterance: state.utterance_number})
+
     {:noreply, log(state, "stt", "stt", "#{kind} request, #{ms} ms of audio", figures)}
   end
 
@@ -503,11 +513,19 @@ defmodule VoiceAssistant.Call do
 
   # An utterance's capture is its own: a stage is opened for one utterance and
   # closed with it, so what an earlier utterance was fed is not this one's input
-  # (LAB-13, PROV-3).
-  defp new_capture(%{capture?: false} = state), do: %{state | capture: nil}
+  # (LAB-13, PROV-3). Its number is kept with the frames rather than read off the
+  # call when they are sent: a barge-in's next utterance can begin before the
+  # last one's capture has gone, and the two must not be confused (LAB-30).
+  defp new_capture(state) do
+    utterance = state.utterance_number + 1
 
-  defp new_capture(state),
-    do: %{state | capture: %{frames: [], bytes: 0, peak: 0.0, truncated: false}}
+    capture =
+      if state.capture?,
+        do: %{frames: [], bytes: 0, peak: 0.0, truncated: false, utterance: utterance},
+        else: nil
+
+    %{state | utterance_number: utterance, capture: capture}
+  end
 
   defp open_stt(state) do
     tag = make_ref()
@@ -591,13 +609,16 @@ defmodule VoiceAssistant.Call do
     do: %{state | capture: nil}
 
   defp send_capture(state, transcript) do
-    %{frames: frames, bytes: bytes, peak: peak, truncated: truncated} = state.capture
+    %{frames: frames, bytes: bytes, peak: peak, truncated: truncated, utterance: utterance} =
+      state.capture
+
     rate = state.sample_rate
 
     notify(
       state,
       {:capture,
        %{
+         utterance: utterance,
          audio: frames |> Enum.reverse() |> IO.iodata_to_binary(),
          ms: div(bytes * 1000, 2 * rate),
          peak: peak,

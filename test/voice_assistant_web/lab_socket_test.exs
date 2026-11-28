@@ -185,10 +185,10 @@ defmodule VoiceAssistantWeb.LabSocketTest do
     end
   end
 
-  # LAB-13, LAB-15: the audio a page asked for its stage to be given reaches it
-  # as a control message, carrying the frames the stage was fed — and never as a
-  # binary frame, which is the reply's audio and only a page that runs synthesis
-  # is written it (LAB-4).
+  # LAB-13, LAB-15, LAB-30: the audio a page asked for its stage to be given
+  # reaches it as a control message, carrying the frames the stage was fed and
+  # which utterance they are — and never as a binary frame, which is the reply's
+  # audio and only a page that runs synthesis is written it (LAB-4).
   test "a capture is a control message and not an audio frame (LAB-13, LAB-15)" do
     state = connect("recording")
     audio = TestAudio.tone(60)
@@ -198,6 +198,7 @@ defmodule VoiceAssistantWeb.LabSocketTest do
                {:voice,
                 {:capture,
                  %{
+                   utterance: 1,
                    audio: audio,
                    ms: 60,
                    peak: 0.274,
@@ -210,6 +211,7 @@ defmodule VoiceAssistantWeb.LabSocketTest do
 
     assert %{
              "type" => "capture",
+             "utterance" => 1,
              "audio" => encoded,
              "ms" => 60,
              "peak" => 0.274,

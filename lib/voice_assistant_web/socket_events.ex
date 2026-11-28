@@ -68,10 +68,13 @@ defmodule VoiceAssistantWeb.SocketEvents do
 
   # What the recording page hears again (LAB-13, LAB-15): the audio speech to
   # text was fed, as the bytes it was fed, in a control message. It is never an
-  # audio frame, which only a page that runs synthesis is written (LAB-4).
+  # audio frame, which only a page that runs synthesis is written (LAB-4). It
+  # says which utterance it is, so a page can put it together with the requests
+  # that utterance's stage made of it (LAB-30).
   def encode({:capture, %{audio: audio} = capture}) do
     %{
       type: "capture",
+      utterance: Map.get(capture, :utterance),
       ms: Map.get(capture, :ms),
       peak: Map.get(capture, :peak),
       sample_rate: Map.get(capture, :sample_rate),

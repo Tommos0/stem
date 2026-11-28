@@ -440,6 +440,37 @@ defmodule VoiceAssistant.CallTest do
     assert figures == %{}
   end
 
+  # LAB-30: a request's own line says which utterance's audio it was given, and
+  # the capture of that utterance says which utterance it is — which is what puts
+  # the two together, so a page can play a request's own audio back (LAB-31).
+  test "a request's line and the capture name the same utterance (LAB-30)" do
+    flush_voice()
+    {id, _pid} = start_call(capture: true, stt: [model: "fake-whisper"])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    # The utterance's audio, as the page that asked for it is given it (LAB-13),
+    # and it is the call's first utterance.
+    assert_receive {:voice, {:capture, %{utterance: 1, ms: ms} = capture}}, 2_000
+    assert byte_size(capture.audio) > 0
+
+    # Every request that utterance's stage made of it names it, and was given no
+    # more audio than the capture holds: the stage's buffer only grows, so a
+    # request is a prefix of its utterance (PROV-2).
+    requests = log_lines() |> Enum.filter(&(&1.source == "stt" and &1.figures["audio_ms"]))
+    assert requests != []
+    assert Enum.all?(requests, &(&1.figures["utterance"] == 1))
+    assert Enum.all?(requests, &(&1.figures["audio_ms"] <= ms))
+
+    # A second utterance is a second number, so a request's line and a capture
+    # cannot be put together across utterances.
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:capture, %{utterance: 2}}}, 2_000
+  end
+
   # LAB-24: one sample per `:trace_sample_ms` of the audio the call received —
   # the loudest level of the frames the window covers, how many frames that is,
   # and when its first frame arrived — and none at all for a page that did not

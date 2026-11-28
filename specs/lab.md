@@ -32,6 +32,14 @@ figures, and, beside them, the frames the detector heard. It is the same call,
 the same stages and the same log lines (LOG-8, LOG-9); only the reading is
 richer. What the page looks like: [`docs/lab-trace.svg`](../docs/lab-trace.svg).
 
+A trace is also where a wrong transcript is checked against the sound that
+produced it. A request's audio is a prefix of its utterance's: the stage's
+buffer only ever grows (PROV-2), and the call's capture of that utterance's
+audio starts where the stage's buffer starts — at the pre-roll the utterance
+began with (TURN-10). So a page needs no second copy of the audio to play a
+request back: the capture it is sent already holds it, as far as the length its
+own line gives (LAB-13, LAB-30).
+
 ## Requirements
 
 - **LAB-1** A lab page's stages are fixed by the socket the page dials and not
@@ -105,6 +113,13 @@ richer. What the page looks like: [`docs/lab-trace.svg`](../docs/lab-trace.svg).
   when asked again, and clearing it starts an empty one.
 - **LAB-28** A page offers its trace as a file to save (LAB-16).
 - **LAB-29** Nothing on the audio path waits on a level sample (LAT-1, LAT-2).
+- **LAB-30** A capture says which utterance it is, and a speech-to-text
+  request's entry says which utterance's audio it was given, so a page can put
+  a request together with the audio of it (LAB-13).
+- **LAB-31** A page plays the audio a speech-to-text request was given — the
+  first `audio_ms` of that utterance's capture — when the user asks it to and
+  never as it arrives (LAB-16), and a request whose audio the capture does not
+  hold in full (LAB-17) plays what it holds.
 
 ## Configuration
 
@@ -165,23 +180,27 @@ richer. What the page looks like: [`docs/lab-trace.svg`](../docs/lab-trace.svg).
   one level sample per `:trace_sample_ms` of the frames it received, carrying
   the loudest level and the number of frames it covers, and sends none for a
   page that did not ask.
-- `test/voice_assistant_web/lab_socket_test.exs` (LAB-19, LAB-20, LAB-25) — a
-  page is sent the entries of the stages it runs and the call's own and no entry
-  of a stage it does not run; an entry carries its time, its source, its kind and
-  its figures; and a level sample reaches the page as a JSON control message and
-  never as a binary frame.
+- `test/voice_assistant_web/lab_socket_test.exs` (LAB-19, LAB-20, LAB-25,
+  LAB-30) — a page is sent the entries of the stages it runs and the call's own
+  and no entry of a stage it does not run; an entry carries its time, its
+  source, its kind and its figures; the capture of an utterance says which
+  utterance it is; and a level sample reaches the page as a JSON control message
+  and never as a binary frame.
 - `test/voice_assistant_web/controllers/lab_controller_test.exs` (LAB-21,
   LAB-22, LAB-23) — a page carries the trace's timeline with a lane per source
   and its rows, and the raw input's pane on a page whose input is the microphone
   and not on one whose input is text.
-- `test/voice_assistant/call_test.exs` (LAB-29) — the level samples reach the
-  socket while the outbound audio keeps flowing (LOG-4).
+- `test/voice_assistant/call_test.exs` (LAB-29, LAB-30) — the level samples
+  reach the socket while the outbound audio keeps flowing (LOG-4); and a
+  request's line and the capture of its utterance name the same utterance.
 - No test: LAB-26 — keeping the last `:trace_samples` samples and dropping the
   oldest is the browser's, and nothing here runs a browser (LOG-6).
 - No test: LAB-27 — holding the trace still, following it again and clearing it
   are the browser's (XPORT-7).
 - No test: LAB-28 — saving the trace as a file is the browser's, as a capture's
   is (LAB-16).
+- No test: LAB-31 — playing a request's audio is the browser's, as playing a
+  capture is (LAB-16).
 - No test: LAB-11 — that the lab drives the same call process, detector and
   stage handles as the full page is the shape of the code rather than a
   behaviour a test can see: the lab's own tests run those same modules.

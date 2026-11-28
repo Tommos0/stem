@@ -1,13 +1,19 @@
-// The lab's trace (LAB-19 … LAB-28).
+// The lab's trace (LAB-19 … LAB-31).
 //
 // One lab page — the trace page — reads its call rather than a product of it
 // (LAB-18, LAB-19): every event the call and the stages it runs emit, on one
-// timeline, with the raw input the detector was fed beside it. Nothing here
-// reads the audio: an entry is a log line the server already sent (LOG-5,
-// LOG-8, LOG-9), and a level sample is one control message per
-// `:trace_sample_ms` of audio (LAB-24, LAB-25). What this file does is keep
-// them in order and draw them — a lane per source, the call's states as bands
-// behind the lanes, the rows, and the figures of the entry that is selected.
+// timeline, with the raw input the detector was fed beside it. An entry is a
+// log line the server already sent (LOG-5, LOG-8, LOG-9), and a level sample is
+// one control message per `:trace_sample_ms` of audio (LAB-24, LAB-25). What
+// this file does is keep them in order and draw them — a lane per source, the
+// call's states as bands behind the lanes, the rows, and the figures of the
+// entry that is selected.
+//
+// A speech-to-text request can also be heard: the stage's buffer only grows, so
+// what a request was given is the first `audio_ms` of its utterance's capture,
+// which the page is sent anyway (LAB-13, LAB-30, LAB-31). The capture is kept
+// here by utterance number and a request's row plays its own share of it — no
+// second copy of the audio crosses the socket for it.
 
 const MAX_LEVEL = 0.4 // the meter's full height: what a room reaches at a shout
 const LANES = ["input", "detector", "stt", "llm", "tts", "call"]
@@ -41,7 +47,7 @@ const pct = (value, end) => `${Math.max(0, Math.min(100, (value / end) * 100))}%
 const show = (value) =>
   typeof value === "number" && Number.isInteger(value) ? value.toLocaleString("en-GB") : String(value)
 
-export function mountTrace(root) {
+export function mountTrace(root, {play} = {}) {
   if (!root) return null
 
   // The numbers the page draws with are the server's — how many level samples it
@@ -65,6 +71,7 @@ export function mountTrace(root) {
 
   let entries = [] // one per log line the call sent, oldest first (LAB-20)
   let levels = [] // one per `:trace_sample_ms` of inbound audio (LAB-24)
+  let captures = new Map() // utterance number → the audio it was fed (LAB-30)
   let following = true // held still, the trace is not redrawn (LAB-27)
   let selected = null
 
@@ -105,9 +112,50 @@ export function mountTrace(root) {
     if (following) render()
   }
 
+  // The audio speech to text was fed for one utterance, as the page was given
+  // it when the utterance ended (LAB-13, LAB-30).
+  const addCapture = (section) => {
+    captures.set(section.utterance ?? 0, section)
+  }
+
+  // What one request was given: the first `audio_ms` of its utterance's capture,
+  // which is the buffer the stage held when it asked (PROV-2, LAB-31). A request
+  // carries a length and an utterance only if it was made with audio, and an
+  // utterance whose capture the page never got — a barge-in replaced it — has
+  // nothing to play.
+  const requestAudio = (entry) => {
+    const ms = entry.figures.audio_ms
+    const capture = entry.figures.utterance === undefined ? null : captures.get(entry.figures.utterance)
+    if (typeof ms !== "number" || !capture) return null
+
+    const held = Math.min(ms, capture.ms)
+    const samples = Math.round((held / 1000) * capture.sampleRate)
+    if (samples <= 0) return null
+
+    return {pcm: capture.pcm.slice(0, samples), sampleRate: capture.sampleRate, ms: held}
+  }
+
+  // A request's own play button, and only a request's: it is the click that
+  // plays it, never its arrival (LAB-16, LAB-31).
+  const playButton = (entry, className) => {
+    const audio = requestAudio(entry)
+    if (!audio || !play) return null
+
+    const button = el("button", className)
+    button.type = "button"
+    button.textContent = "▶"
+    button.title = `play the ${audio.ms} ms this request was given`
+    button.addEventListener("click", (event) => {
+      event.stopPropagation() // the row's own click is what selects it
+      play(audio)
+    })
+    return button
+  }
+
   const reset = () => {
     entries = []
     levels = []
+    captures = new Map()
     selected = null
     render()
   }
@@ -282,12 +330,18 @@ export function mountTrace(root) {
         `${entry.at} ms`,
         SOURCE[entry.source] || entry.source,
         entry.kind,
-        figuresLine(entry.figures),
       ]) {
         const td = el("td")
         td.textContent = cell
         tr.append(td)
       }
+      const figures = el("td", "flex items-center gap-2")
+      const said = el("span")
+      said.textContent = figuresLine(entry.figures)
+      figures.append(said)
+      const button = playButton(entry, "btn btn-xs")
+      if (button) figures.append(button)
+      tr.append(figures)
       tr.addEventListener("click", () => {
         selected = index
         renderRows()
@@ -325,6 +379,20 @@ export function mountTrace(root) {
       const said = el("span", "flex-1 break-words")
       said.textContent = value === null || value === undefined ? "—" : value
       row.append(name, said)
+      detailEl.append(row)
+    }
+
+    // And, for a request, the audio it was given, to hear (LAB-31).
+    const audio = requestAudio(entry)
+    const button = playButton(entry, "btn btn-xs")
+    if (audio && button) {
+      const row = el("div", "flex items-center gap-2")
+      const name = el("span", "w-24 shrink-0 text-base-content/40")
+      name.textContent = "audio"
+      const said = el("span", "flex-1 break-words text-base-content/60")
+      said.textContent = `${audio.ms} ms of utterance ${entry.figures.utterance}'s capture`
+      button.textContent = "▶ play this request's audio"
+      row.append(name, said, button)
       detailEl.append(row)
     }
   }

@@ -59,8 +59,12 @@ export function mountLab() {
   // The pane a capture is shown in, which only the recording page has (LAB-12).
   const capturesEl = document.getElementById("lab-captures")
   // The trace, which only the trace page has (LAB-18). It is handed the call's
-  // events and the levels of the raw input as they arrive and draws them itself.
-  const trace = mountTrace(document.getElementById("lab-trace"))
+  // events and the levels of the raw input as they arrive and draws them itself,
+  // and plays a request's audio through this page's own playback (LAB-31) — the
+  // call is read here, and it is spoken through the same context as ever.
+  const trace = mountTrace(document.getElementById("lab-trace"), {
+    play: (audio) => playSection(audio),
+  })
 
   let ws = null
   let ctx = null
@@ -321,18 +325,23 @@ export function mountLab() {
     sections.forEach((section, index) => capturesEl.append(sectionRow(section, index)))
   }
 
-  // A section arrives when the utterance is over: the frames speech to text was
-  // fed, its hypothesis when there is one, and the numbers above (LAB-13).
-  const addSection = (message) => {
+  // A capture arrives when the utterance is over: the frames speech to text was
+  // fed, its hypothesis when there is one, and the numbers above (LAB-13) — and
+  // which utterance it is, which is what a request's own line names (LAB-30).
+  const captureSection = (message) => ({
+    utterance: message.utterance,
+    pcm: decodePcm(message.audio),
+    ms: message.ms,
+    peak: message.peak,
+    sampleRate: message.sample_rate,
+    truncated: message.truncated === true,
+    transcript: message.transcript,
+  })
+
+  // The recording page draws it as a section; a page with no section pane — the
+  // trace — keeps the same audio instead (LAB-16, LAB-31).
+  const addSection = (section) => {
     if (!capturesEl) return
-    const section = {
-      pcm: decodePcm(message.audio),
-      ms: message.ms,
-      peak: message.peak,
-      sampleRate: message.sample_rate,
-      truncated: message.truncated === true,
-      transcript: message.transcript,
-    }
     section.url = URL.createObjectURL(wavBlob(section.pcm, section.sampleRate))
     sections = sections.concat([section])
     renderSections()
@@ -376,9 +385,14 @@ export function mountLab() {
       case "levels":
         trace?.addLevels(message)
         break
-      case "capture":
-        addSection(message)
+      case "capture": {
+        // Decoded once, read by whichever of the two this page has: the section
+        // pane of the recording page, or the trace (LAB-13, LAB-31).
+        const section = captureSection(message)
+        addSection(section)
+        trace?.addCapture(section)
         break
+      }
       case "state":
         setState(message.state)
         break
