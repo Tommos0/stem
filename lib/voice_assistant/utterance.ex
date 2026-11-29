@@ -172,6 +172,11 @@ defmodule VoiceAssistant.Utterance do
     messages =
       state.messages || Pipeline.messages(state.transcript, state.voice, history: state.history)
 
+    # REC-9: the messages the model is asked with go to the call, which writes
+    # them into the call's record — the prompt a reply was answered from is
+    # exactly what a later look at the call wants.
+    notify(state, {:messages, messages})
+
     case LLM.open(
            state.llm_settings[:provider],
            self(),

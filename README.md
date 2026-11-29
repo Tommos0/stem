@@ -59,7 +59,9 @@ provider adapters and its `plug:` test seam are worth porting.
   the providers are configuration — Groq for transcription and speech, OpenRouter
   for the model (`specs/providers.md`); each provider speaks a vendor's HTTP API
   and nothing more, so one of the same shape is a configuration change
-- **No database**, no Ecto: a call's transcript is an append-only NDJSON log
+- **No database**, no Ecto: a session's transcript is an append-only NDJSON log,
+  and a call leaves the audio it was given and produced beside it
+  (`specs/conversation.md`, `specs/recording.md`)
 
 ## Getting started
 
@@ -71,6 +73,16 @@ mix phx.server     # http://localhost:4010 in dev
 Then open http://localhost:4010, click the mic and speak. `localhost` counts as a
 secure context, so the browser allows microphone access; on any other host you
 need HTTPS.
+
+The page shows the session you were last in and lists the ones before it, so
+clicking the mic continues that conversation rather than starting a new one;
+**New session** begins another. Everything said is kept, and so is what each
+call was given and produced — the audio, every partial hypothesis, the messages
+the model was asked with and each stage's measured time — under
+`~/.local/share/voice_assistant`, one directory per session
+(`config/config.exs`'s `data_dir` overrides it). That is for a later look at a
+call: a word the recogniser never heard, a clause cut too short, a prompt to
+revisit.
 
 Speech to text needs a key, and a key is environment rather than code: it is read
 in `config/runtime.exs` at boot, so a server that is already running does not see

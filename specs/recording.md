@@ -105,5 +105,5 @@ and plays the audio it has.
 
 ## Tests
 
-- `test/voice_assistant/call_test.exs` (REC-1) — a call that belongs to no session writes no transcript, and no session's transcript names it.
-- No test: REC-2 to REC-14 — the record is written next; its tests land with it.
+- `test/voice_assistant/recording_test.exs` (REC-2 to REC-7, REC-12, REC-13, REC-14) — a record is a directory under its session's named by the call's id, and an id that is not a name cannot reach outside it; its first line names the call, the session and the stages; the frames are written in the order they went, as the raw PCM they were; an event is one line with its times, its source, its kind, its text and its figures; an event about audio carries the range it is about; a figure that cannot be encoded is written as the text it inspects to; a frame is handed over and not waited on; a call that dies closes its record; and a call whose recording is off writes none.
+- `test/voice_assistant/call_test.exs` (REC-1, REC-2, REC-4, REC-5, REC-7, REC-8, REC-9, REC-10, REC-11, REC-13) — a call that belongs to a session is recorded, its input and its output as the frames they were; the record places each request's audio and keeps every hypothesis; the model's request, its deltas, the clauses with the audio they produced and each stage's measured time are written; and a call that belongs to no session writes no transcript.

@@ -17,7 +17,18 @@ defmodule VoiceAssistant.Call do
 
   use GenServer, restart: :temporary
 
-  alias VoiceAssistant.{Audio, CallLog, Pipeline, Providers, Session, Tools, Utterance, VAD}
+  alias VoiceAssistant.{
+    Audio,
+    CallLog,
+    Pipeline,
+    Providers,
+    Recording,
+    Session,
+    Tools,
+    Utterance,
+    VAD
+  }
+
   alias VoiceAssistant.Speech.STT
 
   @registry VoiceAssistant.CallRegistry
@@ -141,6 +152,15 @@ defmodule VoiceAssistant.Call do
       # call is in: what the next turn's context is built from (CONV-4, CONV-7).
       history: history,
       turn_lines: [],
+      # The call's record, and where its audio is in it (REC-2, REC-4, REC-7):
+      # the bytes written in each direction, where the utterance's own audio
+      # begins in the input, and where the turn's audio begins in the output.
+      rec: nil,
+      in_bytes: 0,
+      out_bytes: 0,
+      utterance_from: 0,
+      turn_audio_from: nil,
+      clause_to: nil,
       stt: nil,
       stt_tag: nil,
       # The page's ask for the audio this stage is fed, and the utterance's audio
@@ -161,7 +181,11 @@ defmodule VoiceAssistant.Call do
 
     {:ok, sup} = DynamicSupervisor.start_link(strategy: :one_for_one)
 
-    state = state |> Map.put(:sup, sup) |> write("call_start", %{stages: stages_figure(state)})
+    state =
+      state
+      |> Map.put(:sup, sup)
+      |> write("call_start", %{stages: stages_figure(state)})
+      |> open_record()
 
     state
     |> notify_state()
@@ -193,7 +217,7 @@ defmodule VoiceAssistant.Call do
         else: state
 
     send(state.socket, {:voice, {:audio, frame}})
-    {:noreply, state}
+    {:noreply, record_audio(state, :out, frame)}
   end
 
   def handle_info({:utterance_done, ref}, %{utterance: ref} = state),
@@ -268,6 +292,7 @@ defmodule VoiceAssistant.Call do
     figures =
       stage_figures(:stt, state)
       |> Map.merge(%{request: to_string(kind), audio_ms: ms, utterance: state.utterance_number})
+      |> input_range(state)
 
     {:noreply, log(state, "stt", "stt", "#{kind} request, #{ms} ms of audio", figures)}
   end
@@ -304,12 +329,18 @@ defmodule VoiceAssistant.Call do
       ms: now() - state.started_at
     })
 
+    # REC-13: what the record holds is on disk and its files are shut. A call
+    # killed rather than stopped has no terminate to run, and the record's own
+    # monitor closes it there (REC-12).
+    Recording.close(state.rec)
+
     :ok
   end
 
   ## the state machine
 
   defp frame(state, frame) do
+    state = record_audio(state, :in, frame)
     {vad, event} = VAD.push(state.vad, frame)
     state = %{state | vad: vad} |> measure_level(frame)
 
@@ -387,6 +418,12 @@ defmodule VoiceAssistant.Call do
       state
       |> open_stage()
       |> Map.merge(%{state: :listening, buffer: buffer, pending: []})
+
+    # REC-7: where this utterance's audio begins in the record's input. The
+    # pre-roll is the utterance's first audio (TURN-10), and the frames the
+    # detector dropped as silence in front of it are inside the span rather than
+    # part of what the stage was given.
+    state = %{state | utterance_from: max(state.in_bytes - buffer_bytes(buffer), 0)}
 
     state =
       state
@@ -534,7 +571,7 @@ defmodule VoiceAssistant.Call do
 
   defp cancel_utterance(state) do
     if state.utterance_pid, do: DynamicSupervisor.terminate_child(state.sup, state.utterance_pid)
-    %{state | utterance: nil, utterance_pid: nil}
+    %{state | utterance: nil, utterance_pid: nil} |> reset_audio()
   end
 
   # A turn is over: the call is listening again, and the time to its first
@@ -544,6 +581,7 @@ defmodule VoiceAssistant.Call do
       state =
         state
         |> Map.merge(%{state: :listening, utterance: nil, utterance_pid: nil})
+        |> reset_audio()
         |> notify_state()
         |> arm_idle()
 
@@ -744,6 +782,18 @@ defmodule VoiceAssistant.Call do
 
   ## the reply's events
 
+  # REC-9: the messages the model was asked with, written with the request they
+  # belong to. They are the record's own line: the page is shown the reply, not
+  # the prompt it was asked with.
+  defp reply(state, {:messages, messages}) do
+    record(state, %{
+      source: "llm",
+      kind: "request",
+      text: "request, #{length(messages)} messages",
+      figures: %{messages: messages}
+    })
+  end
+
   defp reply(state, {:delta, text}) do
     notify(state, {:reply, %{text: text}})
     figures = stage_figures(:llm, state) |> Map.merge(characters(text))
@@ -768,7 +818,9 @@ defmodule VoiceAssistant.Call do
       |> Map.merge(characters(text))
       |> Map.merge(%{bytes: bytes, audio_ms: div(bytes, per_ms)})
 
-    log(state, "tts", "tts", "spoken #{inspect(text)}, #{bytes} bytes", figures)
+    state
+    |> log("tts", "tts", "spoken #{inspect(text)}, #{bytes} bytes", figures)
+    |> record_clause(text, bytes)
   end
 
   defp reply(state, {:tool_call, call}) do
@@ -795,6 +847,14 @@ defmodule VoiceAssistant.Call do
   # to know, not a failure.
   defp reply(state, {:stage, stage, ms}) do
     state = write(state, "timing", %{stage: to_string(stage), ms: ms})
+
+    state =
+      record(state, %{
+        source: to_string(stage),
+        kind: "timing",
+        text: "#{stage} took #{ms} ms",
+        figures: stage_figures(stage, state) |> Map.merge(%{stage: to_string(stage), ms: ms})
+      })
 
     case Pipeline.violation(stage, state.turn, ms, state.voice) do
       {:over, text} ->
@@ -938,7 +998,114 @@ defmodule VoiceAssistant.Call do
   # control event (LOG-4).
   defp log(state, source, kind, text, figures \\ %{}) do
     notify(state, {:log, CallLog.line(state.started_at, source, kind, text, figures)})
+    record(state, %{source: source, kind: kind, text: text, figures: figures})
+  end
+
+  # One event of the record (REC-6): the source, kind, text and figures of the
+  # line the page shows, with the audio the event is about when it has one
+  # (REC-7). The record's lines are the log's, and an event the page has no line
+  # for — the prompt the model was asked with, a stage's measured time — is
+  # written here and nowhere else.
+  defp record(%{rec: nil} = state, _event), do: state
+
+  defp record(state, event) do
+    event = Map.put(event, :ms, now() - state.started_at)
+    Recording.event(state.rec, Map.put(event, :audio, event[:audio] || event[:figures][:audio]))
     state
+  end
+
+  # The call's record (REC-1, REC-3): what it was given and produced, its
+  # events, and the stages it ran. A call that belongs to no session has none
+  # (REC-1), and a record that cannot be opened is a line rather than a call
+  # that fails (REC-12).
+  defp open_record(%{session: nil} = state), do: state
+
+  defp open_record(state) do
+    opts = [
+      session: state.session,
+      call: state.id,
+      started_at: state.started_at,
+      sample_rate: state.sample_rate,
+      stages:
+        [
+          stt: state.stt_settings,
+          llm: state.llm_settings,
+          tts: state.tts_settings
+        ]
+        |> Enum.filter(fn {stage, _settings} -> stage in state.stages end)
+    ]
+
+    case Recording.start(self(), opts) do
+      {:ok, rec} ->
+        %{state | rec: rec}
+
+      {:error, :off} ->
+        state
+
+      {:error, reason} ->
+        Logger.warning("call #{state.id}: no record, #{inspect(reason)}")
+
+        state
+        |> log("call", "error", "record failed: #{inspect(reason)}", %{reason: inspect(reason)})
+        |> write("error", %{stage: "record", reason: inspect(reason)})
+    end
+  end
+
+  # REC-4, REC-5: the frames as they go past, and how much of the call's audio
+  # each direction has written — which is what puts an event about audio at its
+  # place in the stored audio (REC-7).
+  defp record_audio(%{rec: nil} = state, _direction, _frame), do: state
+
+  defp record_audio(state, :in, frame) do
+    Recording.audio(state.rec, :in, frame)
+    %{state | in_bytes: state.in_bytes + byte_size(frame)}
+  end
+
+  defp record_audio(state, :out, frame) do
+    Recording.audio(state.rec, :out, frame)
+
+    %{
+      state
+      | out_bytes: state.out_bytes + byte_size(frame),
+        turn_audio_from: state.turn_audio_from || state.out_bytes
+    }
+  end
+
+  # REC-7: the range of the input a speech-to-text request was given — from
+  # where its utterance's audio begins to the audio written when the request was
+  # made. A call with no record has no audio to point into, so its line carries
+  # no range.
+  defp input_range(figures, %{rec: nil}), do: figures
+
+  defp input_range(figures, state) do
+    Map.merge(figures, %{audio: %{input: %{from: state.utterance_from, to: state.in_bytes}}})
+  end
+
+  defp buffer_bytes(buffer), do: Enum.reduce(buffer, 0, &(byte_size(&1) + &2))
+
+  # A turn's audio is the utterance's, so what the record is told about it is
+  # reset where the utterance ends — whether it finished or was cancelled
+  # (REC-7).
+  defp reset_audio(state), do: %{state | turn_audio_from: nil, clause_to: nil}
+
+  # REC-7: the range of the output a clause produced — where the clause before
+  # it ended, and its own bytes from there. The frames of a clause are written
+  # behind its synthesis, so a turn cut short leaves the file shorter than its
+  # last clause's range says (REC-13).
+  defp record_clause(%{rec: nil} = state, _text, _bytes), do: state
+
+  defp record_clause(state, text, bytes) do
+    from = state.clause_to || state.turn_audio_from || state.out_bytes
+
+    state
+    |> record(%{
+      source: "tts",
+      kind: "audio",
+      text: text,
+      figures: %{text: text, bytes: bytes},
+      audio: %{output: %{from: from, to: from + bytes}}
+    })
+    |> Map.put(:clause_to, from + bytes)
   end
 
   # The provider, the model and — for synthesis — the voice a stage is running
@@ -948,6 +1115,10 @@ defmodule VoiceAssistant.Call do
   defp stage_figures(:stt, state), do: stage_figures(state.stt_settings)
   defp stage_figures(:llm, state), do: stage_figures(state.llm_settings)
   defp stage_figures(:tts, state), do: stage_figures(state.tts_settings)
+
+  # A stage that is not a provider of the call's — the tool round, which has a
+  # budget of its own (TOOL-6) — has no provider to name.
+  defp stage_figures(_stage, _state), do: %{}
 
   defp stage_figures(settings) do
     %{

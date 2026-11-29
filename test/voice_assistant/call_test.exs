@@ -1,7 +1,17 @@
 defmodule VoiceAssistant.CallTest do
   use ExUnit.Case, async: true
 
-  alias VoiceAssistant.{Call, FakeLLM, FakeSTT, FakeTTS, Fixtures, Session, TestAudio, TestTool}
+  alias VoiceAssistant.{
+    Call,
+    FakeLLM,
+    FakeSTT,
+    FakeTTS,
+    Fixtures,
+    Recording,
+    Session,
+    TestAudio,
+    TestTool
+  }
 
   setup do
     id = "call-#{System.unique_integer([:positive])}"
@@ -907,6 +917,119 @@ defmodule VoiceAssistant.CallTest do
     assert List.last(second) == %{role: "user", content: "second turn"}
   end
 
+  ## the call's record (specs/recording.md, REC)
+
+  # REC-1, REC-2, REC-4, REC-5, REC-13: a call that belongs to a session leaves
+  # a record of itself under its session's — every frame it was given and every
+  # frame it produced, in the order they went, as the raw PCM they were.
+  test "a call that belongs to a session is recorded, audio and all (REC-1, REC-2, REC-4, REC-5, REC-13)" do
+    session = Session.begin()
+    {id, _pid} = start_call(session: session, llm: [notify: self()])
+
+    fed = TestAudio.tone(60) <> TestAudio.silence(120)
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+
+    spoken = drain_audio()
+    assert byte_size(spoken) > 0
+
+    dir = Recording.dir(session, id)
+    assert File.dir?(dir)
+    assert File.read!(Path.join(dir, "input.pcm")) == fed
+    assert File.read!(Path.join(dir, "output.pcm")) == spoken
+
+    # REC-13: the call ends, and what it wrote is on disk.
+    Call.close(id)
+    assert wait_until(fn -> Call.state(id) == nil end)
+    assert File.read!(Path.join(dir, "input.pcm")) == fed
+    assert File.read!(Path.join(dir, "output.pcm")) == spoken
+  end
+
+  # REC-7, REC-8: an event about audio says where in the stored audio it is —
+  # the input a speech-to-text request was given — and every hypothesis the
+  # stage produced is written, a partial and a final alike.
+  test "the record places each request's audio, and keeps every hypothesis (REC-7, REC-8)" do
+    session = Session.begin()
+    {id, _pid} = start_call(session: session, llm: [notify: self()])
+
+    # The stage asks about the audio while it is still coming in, and once more
+    # when the speech ends (PROV-3): both requests are in the record, and each
+    # says which of the input it was given.
+    TestAudio.feed(id, TestAudio.tone(300))
+    assert_receive {:voice, {:partial, _}}, 1_000
+
+    TestAudio.feed(id, TestAudio.silence(120))
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+
+    lines = await_record(session, id, &Enum.any?(&1, fn line -> line["kind"] == "timing" end))
+    input = byte_size(File.read!(Path.join(Recording.dir(session, id), "input.pcm")))
+
+    requests = Enum.filter(lines, &(&1["kind"] == "stt" and &1["figures"]["request"]))
+
+    assert Enum.any?(requests, &(&1["figures"]["request"] == "partial"))
+    assert Enum.any?(requests, &(&1["figures"]["request"] == "final"))
+
+    for request <- requests do
+      assert %{"input" => %{"from" => from, "to" => to}} = request["audio"]
+      assert 0 <= from and from < to and to <= input
+    end
+
+    # The hypotheses themselves, as the stage said them (PROV-3, REC-8): the
+    # line the page is shown, with which one it was and what it heard.
+    hypotheses = Enum.filter(lines, &(&1["kind"] == "stt" and &1["figures"]["hypothesis"]))
+
+    assert Enum.any?(hypotheses, &(&1["figures"]["hypothesis"] == "partial"))
+    assert Enum.any?(hypotheses, &(&1["figures"]["hypothesis"] == "final"))
+    assert Enum.all?(hypotheses, &(&1["figures"]["transcript"] =~ "heard"))
+  end
+
+  # REC-7, REC-9, REC-10, REC-11: the model's request is written with the
+  # messages it was asked with, a clause with the audio it produced and where
+  # that audio is, and each stage with the time it took.
+  test "the record keeps the model's request, the clauses and the stage times (REC-7, REC-9, REC-10, REC-11)" do
+    session = Session.begin()
+    {id, _pid} = start_call(session: session, llm: [notify: self()])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+
+    lines = await_record(session, id, &Enum.any?(&1, fn line -> line["kind"] == "timing" end))
+
+    # REC-9: the messages the model was asked with.
+    request = Enum.find(lines, &(&1["kind"] == "request"))
+    assert [%{"role" => "system"}, %{"role" => "user"} | _] = request["figures"]["messages"]
+
+    # REC-9: what it answered with — the deltas, in order, and the clauses they
+    # were cut into (LOG-2's own kinds).
+    assert Enum.any?(lines, &(&1["kind"] == "reply"))
+    assert Enum.any?(lines, &(&1["kind"] == "clause"))
+
+    # REC-7, REC-10: the clause, and where its audio is in the record's output.
+    clause = Enum.find(lines, &(&1["kind"] == "audio"))
+    assert clause["source"] == "tts"
+    assert is_binary(clause["figures"]["text"])
+    assert clause["figures"]["bytes"] == 3_200
+
+    assert %{"output" => %{"from" => from, "to" => to}} = clause["audio"]
+    assert to - from == clause["figures"]["bytes"]
+
+    output = byte_size(File.read!(Path.join(Recording.dir(session, id), "output.pcm")))
+    assert to <= output
+
+    # REC-11: each stage's measured time, and the call's time to first audio.
+    stages =
+      for line <- lines, line["kind"] == "timing", is_binary(line["figures"]["stage"]) do
+        line["figures"]["stage"]
+      end
+
+    assert Enum.sort(Enum.uniq(stages)) == ["llm", "stt", "tts"]
+
+    first_audio = Enum.find(lines, &(&1["source"] == "call" and &1["kind"] == "timing"))
+    assert is_integer(first_audio["figures"]["first_audio_ms"])
+  end
+
   # SESS-5, SESS-6: the utterance trees a call starts are its own, and it takes
   # them down when it ends — an utterance still running is terminated with the
   # call rather than left transcribing into a conversation that is over.
@@ -1153,6 +1276,38 @@ defmodule VoiceAssistant.CallTest do
     else
       Process.sleep(10)
       wait_until(fun, tries - 1)
+    end
+  end
+
+  # The audio the call has sent to the socket: every frame it produced, in the
+  # order it produced them (REC-4).
+  defp drain_audio(frames \\ []) do
+    receive do
+      {:voice, {:audio, frame}} -> drain_audio([frame | frames])
+      {:voice, _other} -> drain_audio(frames)
+    after
+      200 -> frames |> Enum.reverse() |> IO.iodata_to_binary()
+    end
+  end
+
+  defp record_lines(session, call) do
+    Recording.dir(session, call)
+    |> Path.join("events.ndjson")
+    |> File.read!()
+    |> String.split("\n", trim: true)
+    |> Enum.map(&Jason.decode!/1)
+  end
+
+  # A record is written by a process of the call's own (REC-12), so what it holds
+  # is waited for rather than assumed to be there the moment the call has
+  # finished a turn.
+  defp await_record(session, call, fun, tries \\ 200) do
+    lines = record_lines(session, call)
+
+    cond do
+      fun.(lines) -> lines
+      tries == 0 -> flunk("the record never got there: #{inspect(lines)}")
+      true -> Process.sleep(5) && await_record(session, call, fun, tries - 1)
     end
   end
 
