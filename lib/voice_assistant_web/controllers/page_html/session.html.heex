@@ -1,0 +1,30 @@
+<Layouts.flash_group flash={@flash} />
+<div class="px-4 py-10 sm:px-6 sm:py-16 lg:px-8 xl:px-28">
+  <div class="mx-auto max-w-2xl">
+    <div class="flex flex-wrap items-baseline justify-between gap-4">
+      <h1 class="text-2xl font-semibold tracking-tight">{session_name(@session)}</h1>
+      <a href={~p"/"} class="link text-sm">All sessions</a>
+    </div>
+
+    <p class="mt-2 text-xs leading-5 text-base-content/50">
+      Started {when_text(@session.created_at)} · last used {when_text(@session.last_used_at)} ·
+      kept in <code>{VoiceAssistant.Session.transcript_path(@session.id)}</code>
+    </p>
+
+    <CallComponents.call_panel session={@session} turns={@turns} call_log_lines={@call_log_lines} />
+
+    <%= if @sessions != [] do %>
+      <div id="other-sessions" class="mt-8">
+        <h2 class="text-lg font-semibold tracking-tight">Other sessions</h2>
+        <ul class="mt-3 divide-y divide-base-300 text-sm">
+          <%= for other <- Enum.reject(@sessions, &(&1.id == @session.id)) do %>
+            <li class="flex flex-wrap items-baseline justify-between gap-2 py-2">
+              <a href={~p"/sessions/#{other.id}"} class="link">{session_name(other)}</a>
+              <span class="text-xs text-base-content/50">{when_text(other.last_used_at)}</span>
+            </li>
+          <% end %>
+        </ul>
+      </div>
+    <% end %>
+  </div>
+</div>

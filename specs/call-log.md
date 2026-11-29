@@ -63,9 +63,12 @@ reading it (LOG-8, LOG-9).
 
 ## Stored data
 
-Nothing is stored: a log line lives in the page's memory for as long as the page
-does, and is never written to disk or to the call's transcript (CONV-6). No
-shape that outlives the process changes, so nothing needs migrating.
+Nothing the page holds is stored: a log line lives in the page's memory for as
+long as the page does, and the call's transcript holds no line of it
+(`specs/conversation.md`, CONV-2). The record of a call that belongs to a
+session writes the same events to disk (`specs/recording.md`, REC-6) — that is
+the record's business and not the page's — and no shape the page holds outlives
+the page.
 
 ## Out of scope
 

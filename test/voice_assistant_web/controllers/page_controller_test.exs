@@ -1,17 +1,109 @@
 defmodule VoiceAssistantWeb.PageControllerTest do
   use VoiceAssistantWeb.ConnCase
 
-  test "GET /", %{conn: conn} do
-    conn = get(conn, ~p"/")
-    assert html_response(conn, 200) =~ "Enable microphone"
+  alias VoiceAssistant.Session
+
+  # A session with something said in it, as a call would have left it. `at` is
+  # pinned rather than taken from the clock, so which session is the one last
+  # used is a test's own choice rather than a race between two tests run at once
+  # (SESS-13).
+  defp session(said, at) do
+    id = Session.begin()
+
+    Session.append(id, Session.line("call-a", 0, "final", %{"at" => at, "transcript" => said}))
+
+    Session.append(
+      id,
+      Session.line("call-a", 1, "reply", %{"at" => at, "text" => "It is sunny."})
+    )
+
+    id
   end
 
-  # LOG-5, LOG-7: the call's log is a pane of its own, beside the transcript's.
-  test "the page carries a log pane of its own (LOG-5, LOG-7)", %{conn: conn} do
+  test "GET / shows the call panel and the log pane (LOG-5, LOG-7)", %{conn: conn} do
     html = html_response(get(conn, ~p"/"), 200)
 
+    assert html =~ "Enable microphone"
     assert html =~ ~s(id="call-log")
     assert html =~ ~s(id="call-transcript")
     assert html =~ ~s(data-lines="500")
+  end
+
+  # SESS-12, SESS-13: the main page shows the session last used — its transcript
+  # and a call panel for that session — and lists the sessions to continue.
+  test "the main page shows the session last used and lists the sessions (SESS-12, SESS-13)", %{
+    conn: conn
+  } do
+    old = session("an older conversation", "2098-01-01T00:00:00.000Z")
+    latest = session("the latest conversation", "2099-12-31T23:59:00.000Z")
+
+    html = html_response(get(conn, ~p"/"), 200)
+
+    # The sessions live in one directory shared by the whole run, so a date in
+    # the far future is what makes this session the one last used whatever else
+    # is running beside it (SESS-13).
+    assert hd(Session.list()).id == latest
+
+    assert html =~ ~s(id="session-list")
+    assert html =~ ~s(href="/sessions/#{old}")
+    assert html =~ ~s(href="/sessions/#{latest}")
+
+    # The panel is the one last used, so arriving here and enabling the
+    # microphone continues it (SESS-12).
+    assert html =~ ~s(data-session="#{latest}")
+    assert html =~ "Earlier in this session"
+    assert html =~ "the latest conversation"
+    assert html =~ "It is sunny."
+  end
+
+  # SESS-12: a page with nothing in it yet is still a call panel, and says so.
+  test "the main page has a call panel even with no sessions (SESS-12)", %{conn: conn} do
+    html = html_response(get(conn, ~p"/"), 200)
+
+    assert html =~ ~s(id="call")
+    assert html =~ "Enable microphone"
+  end
+
+  # SESS-15: the main page starts a new session, and what it begins is shown as
+  # a session of its own (a write, so it is a POST and a redirect).
+  test "the main page starts a new session (SESS-15)" do
+    conn =
+      build_conn()
+      |> post(~p"/sessions", %{"_csrf_token" => Plug.CSRFProtection.get_csrf_token()})
+
+    assert %{status: 303} = conn
+    assert [location] = get_resp_header(conn, "location")
+    assert "/sessions/" <> id = location
+
+    assert Session.exists?(id)
+    assert Session.read(id) == []
+
+    # And it is the session that page shows, with the panel of its own.
+    html = html_response(get(recycle(conn), location), 200)
+    assert html =~ ~s(data-session="#{id}")
+    assert html =~ "All sessions"
+  end
+
+  # SESS-16, SESS-12: a session's page is that session's, with what it said and
+  # when it was used.
+  test "a session's page is that session (SESS-16, SESS-12)", %{conn: conn} do
+    id = session("how tall is the Eiffel Tower", "2050-02-01T12:34:00.000Z")
+    other = session("something else entirely", "2050-02-02T00:00:00.000Z")
+
+    html = html_response(get(conn, ~p"/sessions/#{id}"), 200)
+
+    assert html =~ "how tall is the Eiffel Tower"
+    assert html =~ "It is sunny."
+    assert html =~ ~s(data-session="#{id}")
+    assert html =~ Session.transcript_path(id)
+    assert html =~ "2050-02-01 12:34"
+    assert html =~ ~s(href="/sessions/#{other}")
+  end
+
+  test "a session that is not there is refused (SESS-16)", %{conn: conn} do
+    assert conn |> get(~p"/sessions/no-such-session") |> response(404) =~ "no such session"
+
+    # An id that is not one — a path — is not a session's page either.
+    assert conn |> get(~p"/sessions/..%2Fetc") |> response(404) =~ "no such session"
   end
 end

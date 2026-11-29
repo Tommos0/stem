@@ -95,7 +95,8 @@ defmodule VoiceAssistantWeb.LabSocket do
   end
 
   defp start(state, id, settings) do
-    case Call.start(id, self(), settings) do
+    # A lab page's call belongs to no session and is not recorded (REC-1).
+    case Call.start(id, self(), Keyword.put(settings, :session, :none)) do
       {:ok, _pid} ->
         {:push, Events.text(%{type: "started", call_id: id}), %{state | call: id}}
 

@@ -106,9 +106,10 @@ introduces it.
 | [Call log](call-log.md) | `LOG` | What a call says it did while it does it: every pipeline event as a line on the control channel, shown beside the transcript so a strange call can be read |
 | [Stage lab](lab.md) | `LAB` | One page per stage and per adjacent pair, on the same socket and the same call process, so a silent failure can be traced to the stage that caused it, a trace of a whole call event by event, and the audio each request was given, playable |
 | [Providers](providers.md) | `PROV` | STT, LLM and TTS as streaming, cancellable behaviours, so a vendor is configuration and never a dependency of the pipeline |
-| [Call sessions](session.md) | `SESS` | Calls supervised and registered by id, capped per user, gone when they crash rather than resurrected without a client |
+| [Sessions](session.md) | `SESS` | One durable conversation and the calls made in it: supervised and registered by id, gone when they crash rather than resurrected without a client, and continued from the main page |
 | [Tools and capabilities](tools.md) | `TOOL` | The agent's tools, scoped by a capability grant fixed at call start; deadlined, jailed, logged, and never approved mid-sentence |
-| [Call transcript](conversation.md) | `CONV` | Append-only NDJSON per call; the model's context is built from finals and tool events, never from partials |
+| [Session transcript](conversation.md) | `CONV` | Append-only NDJSON per session; the model's context is built from finals and tool events, never from partials |
+| [Call recording](recording.md) | `REC` | What a call leaves on disk beside its session for later analysis: the audio it was given and produced, every event with its time and figures, and each stage's own input and output |
 | [Access, keys and spend](auth.md) | `AUTH` | A user before a call, keys per user outside the repo, a concurrent-call cap and a spend cap that ends the call |
 | [Test and latency harness](harness.md) | `HARNESS` | Checked-in audio fixtures, fake providers with configured delays, and the same path in a test as in production |
 | [Spec hygiene](spec-hygiene.md) | `SPEC` | The rules that keep `specs/` coherent, and the lint that fails the suite on the ones a machine can decide |

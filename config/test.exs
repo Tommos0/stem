@@ -21,6 +21,12 @@ config :voice_assistant, :voice,
   min_utterance_ms: 40,
   hold_ms: 200
 
+# The sessions are written to a directory of this run's own, so no test reads or
+# writes the user's own data directory and the list starts empty (SESS-9).
+config :voice_assistant,
+  data_dir: Path.expand("../tmp/sessions-#{System.system_time(:millisecond)}", __DIR__),
+  context_limit_turns: 20
+
 # Initialize plugs at runtime for faster test compilation
 config :phoenix, :plug_init_mode, :runtime
 

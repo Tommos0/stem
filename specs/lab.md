@@ -145,7 +145,8 @@ own line gives (LAB-13, LAB-30).
 - Measuring latency: a lab page shows what happened, and the numbers are the
   harness's (`specs/latency.md`, LAT-6).
 - A page per vendor, or two vendors compared on one page.
-- Saving a lab run, or replaying one.
+- Saving a lab run, or replaying one: a lab page's call belongs to no session
+  and leaves no record (`specs/recording.md`, REC-1).
 - Measuring latency from the trace: where an event happened is the trace's
   business, and the numbers are the harness's (`specs/latency.md`, LAT-6).
 - Comparing two calls' traces, or a trace that outlives the page: a page's trace

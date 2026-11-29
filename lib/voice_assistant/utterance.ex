@@ -70,6 +70,9 @@ defmodule VoiceAssistant.Utterance do
       call: Keyword.fetch!(opts, :call),
       stages: Keyword.get(opts, :stages, [:llm, :tts]),
       transcript: Keyword.get(opts, :transcript),
+      # What the session said before this turn: the call's own history, which
+      # every turn of the call is asked with (SESS-10, CONV-7).
+      history: Keyword.get(opts, :history, []),
       say: Keyword.get(opts, :say),
       voice: Keyword.get(opts, :voice, []),
       llm_settings: Keyword.get(opts, :llm, []),
@@ -166,7 +169,8 @@ defmodule VoiceAssistant.Utterance do
   # request after it is that and the tool results the round has gathered, which
   # is what the model is asked with when it asked for a tool.
   defp open_model(state) do
-    messages = state.messages || Pipeline.messages(state.transcript, state.voice)
+    messages =
+      state.messages || Pipeline.messages(state.transcript, state.voice, history: state.history)
 
     case LLM.open(
            state.llm_settings[:provider],
@@ -380,7 +384,7 @@ defmodule VoiceAssistant.Utterance do
   # PIPE-9). The call is told the result and how long the tool took, for its log
   # (LOG-1) and its own budget check (LAT-4).
   defp answer(state, call, text, ms) do
-    notify(state, {:tool_result, %{name: call.name, ms: ms, result: text}})
+    notify(state, {:tool_result, %{id: call.id, name: call.name, ms: ms, result: text}})
     notify(state, {:stage, :tool, ms})
 
     limit = Tools.output_limit(state.tool_settings)

@@ -58,17 +58,28 @@ defmodule VoiceAssistantWeb.CallSocket do
   defp start_call(state, message) do
     id = message["call_id"] || new_id()
 
-    case Call.start(id, self()) do
+    # XPORT-4: the `start` names the session this call continues, or none to
+    # begin one (SESS-10, SESS-11).
+    case Call.start(id, self(), session: message["session_id"]) do
       {:ok, _pid} ->
-        {:push, Events.text(%{type: "started", call_id: id}), %{state | call: id}}
+        {:push, started(id), %{state | call: id}}
 
       {:error, {:already_started, _pid}} ->
-        {:push, Events.text(%{type: "started", call_id: id}), %{state | call: id}}
+        {:push, started(id), %{state | call: id}}
 
       {:error, reason} ->
-        {:push, Events.error(inspect(reason)), state}
+        {:push, Events.error(reason_text(reason)), state}
     end
   end
+
+  # XPORT-4: the page is told the call, and the session it belongs to — the one
+  # it continued, or the one this call began (SESS-11).
+  defp started(id), do: Events.text(%{type: "started", call_id: id, session_id: Call.session(id)})
+
+  # A refusal is a message the page can show (XPORT-4): a call asked to continue
+  # a session that is not there says which id it was (SESS-8).
+  defp reason_text({:no_session, id}), do: "no such session: #{inspect(id)}"
+  defp reason_text(reason), do: inspect(reason)
 
   defp stop_call(%{call: nil} = state), do: {:ok, state}
 

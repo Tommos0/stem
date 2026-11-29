@@ -1,7 +1,7 @@
 defmodule VoiceAssistant.CallTest do
   use ExUnit.Case, async: true
 
-  alias VoiceAssistant.{Call, FakeLLM, FakeSTT, FakeTTS, Fixtures, TestAudio, TestTool}
+  alias VoiceAssistant.{Call, FakeLLM, FakeSTT, FakeTTS, Fixtures, Session, TestAudio, TestTool}
 
   setup do
     id = "call-#{System.unique_integer([:positive])}"
@@ -890,9 +890,9 @@ defmodule VoiceAssistant.CallTest do
     assert Call.state(id) == :listening
   end
 
-  # PIPE-9: the conversation is built fresh for each turn — the prompt and this
-  # turn's transcript, and nothing of the turn before it.
-  test "each turn's request is the prompt and that turn's transcript (PIPE-9)" do
+  # PIPE-9, CONV-4, CONV-7: the conversation is built for each turn — the prompt,
+  # what the session has said so far, and this turn's transcript.
+  test "each turn's request carries the prompt, the session and this turn (PIPE-9, CONV-4, CONV-7)" do
     {id, _pid} = start_call(llm: [notify: self()])
 
     Call.text(id, "first turn")
@@ -902,7 +902,128 @@ defmodule VoiceAssistant.CallTest do
 
     Call.text(id, "second turn")
     assert_receive {:fake_llm, {:request, second, _task}}, 2_000
-    assert [%{role: "system"}, %{role: "user", content: "second turn"}] = second
+    assert [%{role: "system"}, %{role: "user", content: "first turn"}, reply | _rest] = second
+    assert %{role: "assistant"} = reply
+    assert List.last(second) == %{role: "user", content: "second turn"}
+  end
+
+  # SESS-5, SESS-6: the utterance trees a call starts are its own, and it takes
+  # them down when it ends — an utterance still running is terminated with the
+  # call rather than left transcribing into a conversation that is over.
+  test "a call that ends takes the utterance it started with it (SESS-5, SESS-6)" do
+    parent = self()
+
+    reply = fn _, _ ->
+      send(parent, {:transcribing, self()})
+      receive do: (:never -> {:ok, "too late"})
+    end
+
+    {id, _pid} = start_stt_call(reply: reply)
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+    assert_receive {:transcribing, stream}, 1_000
+
+    ref = Process.monitor(stream)
+    Call.close(id)
+
+    assert_receive {:DOWN, ^ref, :process, ^stream, _reason}, 1_000
+    assert wait_until(fn -> Call.state(id) == nil end)
+  end
+
+  # SESS-9, SESS-11, CONV-1: a call started with no session begins one, and the
+  # session it began is the one it answers with.
+  test "a call started with no session begins one (SESS-9, SESS-11, CONV-1)" do
+    {id, _pid} = start_call([])
+
+    session = Call.session(id)
+
+    assert is_binary(session)
+    assert Session.exists?(session)
+    assert [%{"kind" => "call_start", "call" => ^id} | _] = Session.read(session)
+  end
+
+  # SESS-8, CONV-2, CONV-3, CONV-8, CONV-9: a call's events are appended to its
+  # session's transcript as they happen, each with both times and its call.
+  test "a call writes its events to its session's transcript (SESS-8, CONV-2, CONV-3, CONV-8, CONV-9)" do
+    session = Session.begin()
+    {id, _pid} = start_call(session: session)
+
+    Call.text(id, "hello there")
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+
+    assert Call.session(id) == session
+
+    lines = Session.read(session)
+    assert [%{"kind" => "call_start", "call" => ^id} | _] = lines
+    assert Enum.all?(lines, &(&1["call"] == id))
+
+    transcript = Enum.find(lines, &(&1["kind"] == "final"))
+    assert transcript["transcript"] == "hello there"
+    assert is_integer(transcript["ms"]) and transcript["ms"] >= 0
+    assert {:ok, _at, _offset} = DateTime.from_iso8601(transcript["at"])
+
+    assert Enum.any?(lines, &(&1["kind"] == "reply"))
+    assert Enum.any?(lines, &(&1["kind"] == "state" and &1["to"] == "thinking"))
+    assert Enum.any?(lines, &(&1["kind"] == "timing"))
+
+    # CONV-3: what is on disk is those lines, in order, one to a line — nothing
+    # rewrote what was already there.
+    body = File.read!(Session.transcript_path(session))
+    assert body |> String.split("\n", trim: true) |> length() == length(lines)
+  end
+
+  # SESS-3: a call that ends writes its final state, with the reason.
+  test "a call that ends writes its end to its session's transcript (SESS-3)" do
+    session = Session.begin()
+    {id, _pid} = start_call(session: session)
+
+    Call.close(id)
+    assert wait_until(fn -> Call.state(id) == nil end)
+
+    assert %{"kind" => "call_end", "reason" => "normal"} = List.last(Session.read(session))
+  end
+
+  # SESS-10, CONV-7: a call started for a session is asked with what that session
+  # said before this call — its own earlier call, and nothing of the call's own.
+  test "a call continues the session it is started for (SESS-10, CONV-7)" do
+    session = Session.begin()
+    {first, _pid} = start_call(session: session, llm: [notify: self()])
+
+    Call.text(first, "the first turn")
+    assert_receive {:fake_llm, {:request, _, _task}}, 2_000
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+    Call.close(first)
+    assert wait_until(fn -> Call.state(first) == nil end)
+
+    {second, _pid} = start_call(session: session, llm: [notify: self()])
+    Call.text(second, "the second turn")
+
+    assert_receive {:fake_llm, {:request, messages, _task}}, 2_000
+
+    assert [
+             %{role: "system"},
+             %{role: "user", content: "the first turn"},
+             %{role: "assistant"},
+             _rest | _
+           ] = messages
+
+    assert List.last(messages) == %{role: "user", content: "the second turn"}
+  end
+
+  # REC-1: a call that belongs to no session — a lab page's — is not recorded,
+  # and no transcript of any session names it.
+  test "a call that belongs to no session writes no transcript (REC-1)" do
+    {id, _pid} = start_call(session: :none)
+
+    Call.text(id, "a turn nothing keeps")
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+
+    assert Call.session(id) == nil
+
+    refute Enum.any?(Session.list(), fn session ->
+             Enum.any?(Session.read(session.id), &(&1["call"] == id))
+           end)
   end
 
   # LAB-1, LAB-3: a call that runs no reply stages is a transcription bench.
@@ -1021,6 +1142,20 @@ defmodule VoiceAssistant.CallTest do
   # A call of its own, whose every stage is the tests' fake (HARNESS-5): what a
   # stage answers is its settings, so nothing here reaches a vendor and no test
   # needs a key.
+  # A call's process ends rather than answering once it is closed (SESS-3), so
+  # what it wrote is waited for rather than assumed.
+  defp wait_until(fun, tries \\ 100)
+  defp wait_until(_fun, 0), do: false
+
+  defp wait_until(fun, tries) do
+    if fun.() do
+      true
+    else
+      Process.sleep(10)
+      wait_until(fun, tries - 1)
+    end
+  end
+
   defp start_call(opts) do
     id = "call-#{System.unique_integer([:positive])}"
     {:ok, pid} = call(id, opts)

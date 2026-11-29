@@ -89,6 +89,7 @@ defmodule VoiceAssistantWeb do
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS
+      alias VoiceAssistantWeb.CallComponents
       alias VoiceAssistantWeb.Layouts
 
       # Routes generation with the ~p sigil

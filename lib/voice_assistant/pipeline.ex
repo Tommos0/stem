@@ -49,16 +49,37 @@ defmodule VoiceAssistant.Pipeline do
   end
 
   @doc """
-  The messages of one turn's model request: what the assistant is, and the
-  turn's transcript as the user's message (PIPE-9).
+  The messages of one turn's model request: what the assistant is, the turns the
+  session said before this one, and this turn's transcript as the user's message
+  (PIPE-9, SESS-10, CONV-7).
 
-  A partial hypothesis is not in the list: the request goes out when the turn's
-  final transcript is in hand. `settings` are the call's voice settings, which
-  may carry a `:system_prompt` of their own.
+  A partial hypothesis is never in it: the request goes out when the turn's final
+  transcript is in hand. `settings` are the call's voice settings, which may
+  carry a `:system_prompt` of their own. `opts` carries `:history` — the turns
+  before this one, as `history/1` reads them out of a transcript — and only the
+  last `:context_limit_turns` of it reaches the request: what falls out of the
+  window is the system message's digest rather than a silence (CONV-5).
   """
-  @spec messages(String.t(), keyword()) :: [map()]
-  def messages(transcript, settings \\ []) do
-    [%{role: "system", content: system_prompt(settings)}, %{role: "user", content: transcript}]
+  @spec messages(String.t(), keyword(), keyword()) :: [map()]
+  def messages(transcript, settings \\ [], opts \\ []) do
+    {history, digest} = trim(Keyword.get(opts, :history, []), limit(settings))
+
+    [%{role: "system", content: system(digest, settings)}] ++
+      history ++ [%{role: "user", content: transcript}]
+  end
+
+  @doc """
+  The turns a session's transcript holds, as the messages they were said in
+  (CONV-4, CONV-7, SESS-10): the user's transcripts, the clauses a reply was cut
+  into, and the tool calls and results between them.
+
+  A partial hypothesis is never in it — it is a guess that was replaced — and a
+  tool round with no result is left out rather than half said, so a turn the
+  transcript caught mid-tool never reaches a vendor as a call with no answer.
+  """
+  @spec history([map()]) :: [map()]
+  def history(lines) do
+    lines |> turns() |> Enum.flat_map(&turn_messages/1)
   end
 
   @doc """
@@ -361,4 +382,154 @@ defmodule VoiceAssistant.Pipeline do
         @default_max_chars
     end
   end
+
+  ## the context a request is asked with (CONV-4, CONV-5, CONV-7)
+
+  # A turn is a final transcript and what the reply made of it: the lines
+  # between one final and the next (CONV-4).
+  defp turns(lines) do
+    {turns, current} =
+      Enum.reduce(lines, {[], []}, fn
+        %{"kind" => "final"} = line, {turns, current} ->
+          {flush_turn(turns, current), [line]}
+
+        _line, {turns, []} ->
+          {turns, []}
+
+        line, {turns, current} ->
+          {turns, [line | current]}
+      end)
+
+    Enum.reverse(flush_turn(turns, current))
+  end
+
+  defp flush_turn(turns, []), do: turns
+  defp flush_turn(turns, current), do: [Enum.reverse(current) | turns]
+
+  defp turn_messages(lines) do
+    {messages, buffer, _held} =
+      Enum.reduce(lines, {[], "", nil}, fn
+        %{"kind" => "final", "transcript" => transcript}, {messages, "", held}
+        when is_binary(transcript) ->
+          {messages ++ [%{role: "user", content: transcript}], "", held}
+
+        %{"kind" => "reply", "text" => text}, {messages, buffer, held} when is_binary(text) ->
+          {messages, join(buffer, text), held}
+
+        %{"kind" => "tool_call"} = line, {messages, buffer, nil} ->
+          {messages ++ said(buffer), "", line}
+
+        %{"kind" => "tool_result"} = line, {messages, buffer, %{"id" => id} = call} ->
+          if line["id"] == id do
+            messages = messages ++ said(buffer)
+
+            {messages ++ [tool_call_message(call), tool_result_message(line)], "", nil}
+          else
+            {messages, buffer, call}
+          end
+
+        _line, acc ->
+          acc
+      end)
+
+    messages ++ said(buffer)
+  end
+
+  defp said(""), do: []
+  defp said(text), do: [%{role: "assistant", content: text}]
+
+  defp tool_call_message(%{"id" => id, "name" => name} = call) do
+    arguments = Map.get(call, "arguments") || "{}"
+
+    %{
+      role: "assistant",
+      content: nil,
+      tool_calls: [tool_call(%{id: id, name: name, arguments: arguments})]
+    }
+  end
+
+  defp tool_result_message(%{"id" => id} = line) do
+    %{role: "tool", tool_call_id: id, content: Map.get(line, "result") || ""}
+  end
+
+  defp join("", text), do: text
+  defp join(said, text), do: said <> " " <> text
+
+  # CONV-5: how many turns of a session's transcript a request is asked with, and
+  # what a request does with the ones that no longer fit.
+  @default_context_limit_turns 20
+
+  defp trim(history, nil), do: {history, nil}
+
+  defp trim(history, limit) do
+    drop = max(Enum.count(history, &(&1.role == "user")) - limit, 0)
+
+    if drop == 0 do
+      {history, nil}
+    else
+      {dropped, kept} = split_at_turn(history, drop)
+      {kept, digest(dropped)}
+    end
+  end
+
+  # The history from the turn after the `drop`-th: a turn begins with the user's
+  # message, so what is kept begins with one, and an assistant's message or a
+  # tool's never starts a context on its own.
+  defp split_at_turn(history, drop) do
+    {dropped, kept, _seen} =
+      Enum.reduce(history, {[], [], 0}, fn
+        %{role: "user"} = message, {dropped, [], seen} when seen < drop ->
+          {[message | dropped], [], seen + 1}
+
+        %{role: "user"} = message, {dropped, kept, seen} ->
+          {dropped, [message | kept], seen + 1}
+
+        message, {dropped, [], seen} ->
+          {[message | dropped], [], seen}
+
+        message, {dropped, kept, seen} ->
+          {dropped, [message | kept], seen}
+      end)
+
+    {Enum.reverse(dropped), Enum.reverse(kept)}
+  end
+
+  # What fell out of the window, in short: the turns the kept history does not
+  # overlap with, which are the oldest ones, cut to a budget of their own.
+  @digest_chars 500
+
+  defp digest(dropped) do
+    said = dropped |> Enum.filter(&(&1.role == "user")) |> Enum.map_join(" ", & &1.content)
+
+    case one_line(said) do
+      "" ->
+        nil
+
+      said ->
+        cut = String.slice(said, 0, @digest_chars)
+        more = if String.length(said) > @digest_chars, do: " ...", else: ""
+        turns = Enum.count(dropped, &(&1.role == "user"))
+
+        "Earlier in this conversation (#{turns} turns, in short): #{cut}#{more}"
+    end
+  end
+
+  defp limit(settings) do
+    configured =
+      Keyword.get(
+        settings,
+        :context_limit_turns,
+        Application.get_env(:voice_assistant, :context_limit_turns, @default_context_limit_turns)
+      )
+
+    case configured do
+      limit when is_integer(limit) and limit > 0 -> limit
+      _ -> nil
+    end
+  end
+
+  defp system(nil, settings), do: system_prompt(settings)
+  defp system(digest, settings), do: system_prompt(settings) <> "\n\n" <> digest
+
+  defp one_line(text), do: text |> String.replace(~r/\s+/u, " ") |> String.trim()
 end

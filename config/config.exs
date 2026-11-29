@@ -142,6 +142,13 @@ config :voice_assistant, :voice,
 # after which a turn owes the user a spoken filler (LAT-5), so a slow tool is
 # covered before it is cut off — and a result is truncated to 4000 characters
 # before the model is given it, with the truncation stated in the text (TOOL-8).
+# The sessions on disk (SESS-9): a directory per session under here, holding its
+# transcript and the record of each call (CONV-1, REC-2), and how many turns of a
+# session a request is asked with (CONV-5).
+config :voice_assistant,
+  data_dir: "~/.local/share/voice_assistant",
+  context_limit_turns: 20
+
 config :voice_assistant, :tools,
   granted: ["clock:read"],
   tool_timeout_ms: 5_000,

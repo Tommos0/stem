@@ -112,4 +112,94 @@ defmodule VoiceAssistant.PipelineTest do
     assert Pipeline.violation(:llm, 1, 60_000, []) == :ok
     assert Pipeline.violation(:llm, 1, 60_000, llm_budget_ms: nil) == :ok
   end
+
+  ## the context a request is asked with (CONV-4, CONV-5, CONV-7)
+
+  alias VoiceAssistant.Session
+
+  defp session_lines do
+    [
+      Session.line("call-1", 0, "call_start", %{}),
+      Session.line("call-1", 1, "final", %{transcript: "how are you"}),
+      Session.line("call-1", 2, "partial", %{transcript: "how are"}),
+      Session.line("call-1", 3, "reply", %{text: "I am well,"}),
+      Session.line("call-1", 4, "reply", %{text: "thank you."}),
+      Session.line("call-1", 5, "final", %{transcript: "and you"}),
+      Session.line("call-1", 6, "tool_call", %{id: "t1", name: "get_time", arguments: "{}"}),
+      Session.line("call-1", 7, "tool_result", %{id: "t1", name: "get_time", result: "noon"})
+    ]
+  end
+
+  # CONV-4, CONV-7: the context is what a session said — finals, replies and
+  # tool rounds — and a partial hypothesis is never in it.
+  test "the context is a session's turns, and no partial is in it (CONV-4, CONV-7)" do
+    assert Pipeline.history(session_lines()) == [
+             %{role: "user", content: "how are you"},
+             %{role: "assistant", content: "I am well, thank you."},
+             %{role: "user", content: "and you"},
+             %{
+               role: "assistant",
+               content: nil,
+               tool_calls: [
+                 %{id: "t1", type: "function", function: %{name: "get_time", arguments: "{}"}}
+               ]
+             },
+             %{role: "tool", tool_call_id: "t1", content: "noon"}
+           ]
+  end
+
+  # CONV-7: a tool round the transcript caught in the middle — the call asked and
+  # never got an answer — is left out rather than reaching a vendor as a call
+  # with no result.
+  test "a tool call with no result is left out (CONV-7)" do
+    lines =
+      session_lines() ++ [Session.line("call-2", 0, "tool_call", %{id: "t2", name: "clock"})]
+
+    refute Enum.any?(Pipeline.history(lines), fn message ->
+             Enum.any?(message[:tool_calls] || [], &(&1.id == "t2"))
+           end)
+  end
+
+  # SESS-10, CONV-7: the request carries what the session said before this turn,
+  # and this turn's transcript after it.
+  test "a request carries the session's turns and this one (SESS-10, CONV-7)" do
+    messages = Pipeline.messages("this turn", [], history: Pipeline.history(session_lines()))
+
+    assert [%{role: "system"}, %{role: "user", content: "how are you"} | rest] = messages
+    assert List.last(rest) == %{role: "user", content: "this turn"}
+  end
+
+  # CONV-5: what falls out of the window is the system message's digest rather
+  # than a silence.
+  test "the context is trimmed oldest-first, and the rest is digested (CONV-5)" do
+    history = Pipeline.history(session_lines())
+    messages = Pipeline.messages("this turn", [context_limit_turns: 1], history: history)
+
+    assert [%{role: "system", content: system} | rest] = messages
+
+    assert system =~ "Earlier in this conversation"
+    assert system =~ "how are you"
+    refute system =~ "and you"
+
+    assert rest == [
+             %{role: "user", content: "and you"},
+             %{
+               role: "assistant",
+               content: nil,
+               tool_calls: [
+                 %{id: "t1", type: "function", function: %{name: "get_time", arguments: "{}"}}
+               ]
+             },
+             %{role: "tool", tool_call_id: "t1", content: "noon"},
+             %{role: "user", content: "this turn"}
+           ]
+  end
+
+  test "a context inside its window is left alone (CONV-5)" do
+    history = Pipeline.history(session_lines())
+    messages = Pipeline.messages("this turn", [context_limit_turns: 2], history: history)
+
+    assert [%{role: "system", content: system} | _rest] = messages
+    refute system =~ "Earlier in this conversation"
+  end
 end

@@ -17,18 +17,21 @@ defmodule VoiceAssistant.Call do
 
   use GenServer, restart: :temporary
 
-  alias VoiceAssistant.{Audio, CallLog, Pipeline, Providers, Tools, Utterance, VAD}
+  alias VoiceAssistant.{Audio, CallLog, Pipeline, Providers, Session, Tools, Utterance, VAD}
   alias VoiceAssistant.Speech.STT
 
   @registry VoiceAssistant.CallRegistry
   @supervisor VoiceAssistant.CallSupervisor
 
   @doc """
-  Starts a call. `opts` are the call's own (`:id`, `:socket`), the `:stages` it
-  runs (all of them by default), each stage's settings under `:stt`, `:llm` and
-  `:tts` — for a test that wants a stage of its own — `:voice` for a setting
-  this call overrides, a budget included (LAT-4), and `:tools` for the tools it
-  offers the model and the grant that decides which (TOOL-1, TOOL-2).
+  Starts a call. `opts` are the call's own (`:id`, `:socket`), `:session` for
+  the session it belongs to — an id to continue one (SESS-8, SESS-10), `:none`
+  for a call that belongs to no session at all (a lab page's, REC-1), and
+  nothing to begin one (SESS-11) — the `:stages` it runs (all of them by
+  default), each stage's settings under `:stt`, `:llm` and `:tts` — for a test
+  that wants a stage of its own — `:voice` for a setting this call overrides, a
+  budget included (LAT-4), and `:tools` for the tools it offers the model and
+  the grant that decides which (TOOL-1, TOOL-2).
   """
   def start(id, socket, opts \\ []) do
     DynamicSupervisor.start_child(@supervisor, {__MODULE__, [id: id, socket: socket] ++ opts})
@@ -59,8 +62,31 @@ defmodule VoiceAssistant.Call do
     :exit, _ -> nil
   end
 
+  @doc """
+  The session a call belongs to, or `nil` for a call that belongs to none
+  (SESS-8, REC-1). The socket tells the page the session with the call, so a
+  call that began one is as good an answer as a call that continued one
+  (XPORT-4, SESS-11).
+  """
+  def session(id) do
+    GenServer.call(via(id), :session)
+  catch
+    :exit, _ -> nil
+  end
+
   @impl true
   def init(opts) do
+    # What the call belongs to (SESS-8, SESS-10, SESS-11): an id continues that
+    # session, `:none` is a call that belongs to none (a lab page's, REC-1), and
+    # a call started for neither begins a session of its own — which is the
+    # session it answers with.
+    case resolve_session(Keyword.get(opts, :session)) do
+      {:ok, session} -> init(opts, session)
+      {:stop, reason} -> {:stop, reason}
+    end
+  end
+
+  defp init(opts, session) do
     settings =
       Application.get_env(:voice_assistant, :voice, [])
       |> Keyword.merge(Keyword.get(opts, :voice, []))
@@ -74,8 +100,14 @@ defmodule VoiceAssistant.Call do
     # (TOOL-1, TOOL-2).
     tool_settings = Tools.settings(Keyword.get(opts, :tools, []))
 
+    # What the session said before this call: the context every turn of this
+    # call is asked with, read once, when the call starts (SESS-10, CONV-4,
+    # CONV-7).
+    history = if session, do: Pipeline.history(Session.read(session)), else: []
+
     state = %{
       id: Keyword.fetch!(opts, :id),
+      session: session,
       socket: Keyword.fetch!(opts, :socket),
       sample_rate: Keyword.get(settings, :sample_rate, 16_000),
       frame_ms: Keyword.get(settings, :frame_ms, 20),
@@ -105,6 +137,10 @@ defmodule VoiceAssistant.Call do
       tts_provider: Keyword.get(tts, :provider),
       tts_settings: tts,
       tool_settings: tool_settings,
+      # The session's turns before this call, and the lines of the turn this
+      # call is in: what the next turn's context is built from (CONV-4, CONV-7).
+      history: history,
+      turn_lines: [],
       stt: nil,
       stt_tag: nil,
       # The page's ask for the audio this stage is fed, and the utterance's audio
@@ -125,8 +161,9 @@ defmodule VoiceAssistant.Call do
 
     {:ok, sup} = DynamicSupervisor.start_link(strategy: :one_for_one)
 
+    state = state |> Map.put(:sup, sup) |> write("call_start", %{stages: stages_figure(state)})
+
     state
-    |> Map.put(:sup, sup)
     |> notify_state()
     |> arm_idle()
     |> then(&{:ok, &1})
@@ -134,6 +171,8 @@ defmodule VoiceAssistant.Call do
 
   @impl true
   def handle_call(:state, _from, state), do: {:reply, state.state, state}
+
+  def handle_call(:session, _from, state), do: {:reply, state.session, state}
 
   @impl true
   def handle_cast({:audio, frame}, state), do: {:noreply, frame(state, frame)}
@@ -189,7 +228,13 @@ defmodule VoiceAssistant.Call do
   def handle_info({tag, {:partial, text}}, %{stt_tag: tag} = state) do
     notify(state, {:partial, %{transcript: text}})
     figures = stage_figures(:stt, state) |> Map.merge(hypothesis("partial", text))
-    {:noreply, log(state, "stt", "stt", "partial #{inspect(text)}", figures)}
+
+    state =
+      state
+      |> log("stt", "stt", "partial #{inspect(text)}", figures)
+      |> write("partial", %{transcript: text, characters: String.length(text)})
+
+    {:noreply, state}
   end
 
   def handle_info({tag, {:final, text}}, %{stt_tag: tag} = state) do
@@ -197,7 +242,9 @@ defmodule VoiceAssistant.Call do
     figures = stage_figures(:stt, state) |> Map.merge(hypothesis("final", text))
 
     state =
-      log(%{state | stt: nil, stt_tag: nil}, "stt", "stt", "final #{inspect(text)}", figures)
+      %{state | stt: nil, stt_tag: nil}
+      |> log("stt", "stt", "final #{inspect(text)}", figures)
+      |> write("final", %{transcript: text, characters: String.length(text)})
 
     state = measure_stt(state)
 
@@ -231,7 +278,13 @@ defmodule VoiceAssistant.Call do
   # PROV-9, PIPE-6).
   def handle_info({tag, {:error, reason}}, %{stt_tag: tag} = state) do
     figures = stage_figures(:stt, state) |> Map.merge(%{reason: inspect(reason)})
-    state = state |> stop_stage() |> log("stt", "error", inspect(reason), figures)
+
+    state =
+      state
+      |> stop_stage()
+      |> log("stt", "error", inspect(reason), figures)
+      |> write("error", %{stage: "stt", reason: inspect(reason)})
+
     notify(state, {:error, reason})
 
     # A turn that was waiting for this stage's final has nothing to answer
@@ -240,6 +293,19 @@ defmodule VoiceAssistant.Call do
   end
 
   def handle_info(_other, state), do: {:noreply, state}
+
+  # SESS-3: a call that ends, whether it finished or crashed, writes its final
+  # state to its transcript with the reason.
+  @impl true
+  def terminate(reason, state) do
+    write(state, "call_end", %{
+      reason: reason_text(reason),
+      turns: state.turn,
+      ms: now() - state.started_at
+    })
+
+    :ok
+  end
 
   ## the state machine
 
@@ -321,7 +387,14 @@ defmodule VoiceAssistant.Call do
       state
       |> open_stage()
       |> Map.merge(%{state: :listening, buffer: buffer, pending: []})
+
+    state =
+      state
       |> notify_state()
+      |> write("utterance_start", %{
+        utterance: state.utterance_number,
+        sample_rate: state.sample_rate
+      })
 
     # The pre-roll is the stage's first audio and so the page's first frames of
     # the utterance, in the same order (LAB-13).
@@ -329,6 +402,12 @@ defmodule VoiceAssistant.Call do
   end
 
   defp speech_end(%{state: :listening} = state) do
+    state =
+      write(state, "utterance_end", %{
+        utterance: state.utterance_number,
+        spoken_ms: VAD.spoken_ms(state.vad)
+      })
+
     if VAD.spoken_ms(state.vad) < state.min_utterance_ms do
       discard(state)
     else
@@ -374,6 +453,7 @@ defmodule VoiceAssistant.Call do
 
   defp enter_turn(state) do
     state
+    |> close_turn()
     |> Map.merge(%{buffer: [], state: :thinking})
     |> stamp(:speech_end_at)
     |> Map.update!(:turn, &(&1 + 1))
@@ -397,7 +477,11 @@ defmodule VoiceAssistant.Call do
   # is measured from (TURN-3).
   defp text_turn(state, text) do
     if reply_stages?(state) do
-      state = enter_turn(state)
+      state =
+        state
+        |> enter_turn()
+        |> write("final", %{transcript: text, characters: String.length(text)})
+
       {:ok, pid, ref} = start_utterance(state, transcript: text)
       %{state | utterance: ref, utterance_pid: pid}
     else
@@ -422,7 +506,8 @@ defmodule VoiceAssistant.Call do
         playout_lead_ms: state.playout_lead_ms,
         llm: state.llm_settings,
         tts: state.tts_settings,
-        tool_settings: state.tool_settings
+        tool_settings: state.tool_settings,
+        history: state.history
       ] ++ opts
     )
   end
@@ -466,7 +551,12 @@ defmodule VoiceAssistant.Call do
       text = if(ms, do: "#{ms} ms to first audio", else: "no first audio")
 
       # A turn with no audio to time has no figure to carry (LOG-9).
-      state = log(state, "call", "timing", text, if(ms, do: %{first_audio_ms: ms}, else: %{}))
+      figures = if(ms, do: %{first_audio_ms: ms}, else: %{})
+
+      state =
+        state
+        |> log("call", "timing", text, figures)
+        |> write("timing", figures)
 
       send(state.socket, {:voice, {:timing, ms}})
       state
@@ -662,7 +752,10 @@ defmodule VoiceAssistant.Call do
 
   defp reply(state, {:clause, text}) do
     figures = stage_figures(:llm, state) |> Map.merge(characters(text))
-    log(state, "llm", "clause", inspect(text), figures)
+
+    state
+    |> log("llm", "clause", inspect(text), figures)
+    |> write("reply", %{text: text, characters: String.length(text)})
   end
 
   # What a clause's audio is in milliseconds: its bytes at the call's own rate,
@@ -681,20 +774,28 @@ defmodule VoiceAssistant.Call do
   defp reply(state, {:tool_call, call}) do
     notify(state, {:tool, %{name: call.name, arguments: call.arguments}})
     figures = stage_figures(:llm, state) |> Map.merge(%{name: call.name})
-    log(state, "llm", "tool", "call #{call.name}", figures)
+
+    state
+    |> log("llm", "tool", "call #{call.name}", figures)
+    |> write("tool_call", %{id: call.id, name: call.name, arguments: call.arguments})
   end
 
   # LOG-1: what the tool answered and how long it took — a line of its own, so
   # the page shows what a turn did rather than only what it asked for.
-  defp reply(state, {:tool_result, %{name: name, ms: ms, result: result}}) do
+  defp reply(state, {:tool_result, %{id: id, name: name, ms: ms, result: result}}) do
     figures = stage_figures(:llm, state) |> Map.merge(%{name: name, ms: ms})
-    log(state, "llm", "tool", "result #{name}, #{ms} ms: #{inspect(result)}", figures)
+
+    state
+    |> log("llm", "tool", "result #{name}, #{ms} ms: #{inspect(result)}", figures)
+    |> write("tool_result", %{id: id, name: name, ms: ms, result: result})
   end
 
   # LAT-4: a stage that took longer than its own budget is measured and logged,
   # and nothing else happens — a stage over its budget is what the call wanted
   # to know, not a failure.
   defp reply(state, {:stage, stage, ms}) do
+    state = write(state, "timing", %{stage: to_string(stage), ms: ms})
+
     case Pipeline.violation(stage, state.turn, ms, state.voice) do
       {:over, text} ->
         Logger.warning(text)
@@ -707,7 +808,10 @@ defmodule VoiceAssistant.Call do
 
   defp reply(state, {:error, reason}) do
     notify(state, {:error, reason})
-    log(state, "call", "error", inspect(reason), %{reason: inspect(reason)})
+
+    state
+    |> log("call", "error", inspect(reason), %{reason: inspect(reason)})
+    |> write("error", %{reason: inspect(reason)})
   end
 
   defp reply(state, {:done, _reason}), do: state
@@ -770,13 +874,61 @@ defmodule VoiceAssistant.Call do
 
   ## bookkeeping
 
+  # SESS-8, SESS-10, SESS-11: what a call belongs to. An id continues that
+  # session, `:none` is a call that belongs to none (a lab page's, REC-1), and a
+  # call started for neither begins a session of its own. A call asked to
+  # continue a session that is not there is refused, rather than quietly
+  # beginning a different conversation under an id the page is holding.
+  defp resolve_session(nil), do: {:ok, Session.begin()}
+  defp resolve_session(:none), do: {:ok, nil}
+
+  defp resolve_session(id) when is_binary(id) do
+    if Session.exists?(id), do: {:ok, id}, else: {:stop, {:no_session, id}}
+  end
+
+  defp resolve_session(other), do: {:stop, {:no_session, other}}
+
   defp notify_state(state) do
     notify(state, {:state, state.state})
-    log(state, "call", "state", to_string(state.state), %{to: to_string(state.state)})
+
+    state
+    |> log("call", "state", to_string(state.state), %{to: to_string(state.state)})
+    |> write("state", %{to: to_string(state.state)})
   end
 
   defp notify(%{socket: socket}, event) when is_pid(socket), do: send(socket, {:voice, event})
   defp notify(_state, _event), do: :ok
+
+  # One line of the session's transcript (CONV-2, CONV-3, CONV-8, CONV-9): the
+  # event, written as it happens, and kept with this turn's lines, which is what
+  # the turns after it are asked with (CONV-4, CONV-7). A call that belongs to no
+  # session writes none (REC-1), and a line is a file append on the call's own
+  # process rather than a message to another one, so nothing of the call's waits
+  # on it (LAT-1).
+  defp write(%{session: nil} = state, _kind, _fields), do: state
+
+  defp write(state, kind, fields) do
+    line = Session.line(state.id, now() - state.started_at, kind, fields)
+    Session.append(state.session, line)
+    %{state | turn_lines: state.turn_lines ++ [line]}
+  end
+
+  # A turn is over when the next one starts, whatever ended it — its own end, a
+  # barge-in, the call (SESS-3) — and its lines are then the context the turns
+  # after it are asked with (CONV-4, CONV-7).
+  defp close_turn(state) do
+    %{state | history: state.history ++ Pipeline.history(state.turn_lines), turn_lines: []}
+  end
+
+  # The stages a call runs, with the provider, the model and — for synthesis —
+  # the voice of each (PROV-6): what the transcript's first line says the call
+  # was (CONV-2).
+  defp stages_figure(state) do
+    Map.new(state.stages, fn stage -> {stage, stage_figures(stage, state)} end)
+  end
+
+  defp reason_text(reason) when is_atom(reason), do: to_string(reason)
+  defp reason_text(reason), do: inspect(reason)
 
   # One line per event for the page's log (LOG-1, LOG-2), carrying the source of
   # its event (LOG-8) and the figures that event is about (LOG-9). Every figure

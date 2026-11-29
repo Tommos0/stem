@@ -22,16 +22,17 @@ with a gap every few frames is heard as a crackle rather than as a loss.
 
 ## Requirements
 
-- **XPORT-1** A call is one WebSocket, opened with the user's session and the
-  call id.
+- **XPORT-1** A call is one WebSocket, opened with the user's browser session
+  and the call id.
 - **XPORT-2** Inbound audio is binary frames of PCM 16-bit little-endian mono at
   16 kHz, each at most 100 ms of audio.
 - **XPORT-3** Outbound audio is binary frames in the same format.
-- **XPORT-4** Control messages are JSON text frames: a `start` naming the call
-  and, on a lab page, the vendor and model chosen for each stage it runs
-  (`specs/lab.md`, LAB-7); and outbound, state, partial transcript, final
-  transcript, reply text, tool event, error and a call log line
-  (`specs/call-log.md`, LOG-2).
+- **XPORT-4** Control messages are JSON text frames: a `start` naming the
+  session it continues, or none to begin one, the call and, on a lab page, the
+  vendor and model chosen for each stage it runs (`specs/lab.md`, LAB-7); and
+  outbound, a `started` naming the call and the session it belongs to, state,
+  partial transcript, final transcript, reply text, tool event, error and a call
+  log line (`specs/call-log.md`, LOG-2).
 - **XPORT-5** A frame addressed to a call other than the socket's own is refused
   and the socket is closed.
 - **XPORT-6** The LiveView pages do not carry audio: the meter, the transcript
@@ -70,8 +71,9 @@ with a gap every few frames is heard as a crackle rather than as a loss.
 
 ## Stored data
 
-Nothing is stored: audio exists in memory for the length of an utterance, and is
-never written to disk (`specs/conversation.md`, CONV-6).
+Audio exists in memory for the length of an utterance, and is written to disk
+only by the record of a call that belongs to a session (`specs/recording.md`,
+REC-4, REC-5). Nothing the transport itself holds outlives the call.
 
 ## Implementation
 

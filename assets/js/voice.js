@@ -173,6 +173,16 @@ export function mountCall() {
         logLines = []
         if (logEl) logEl.textContent = ""
         clearTurns()
+        // The session this call is in, which is the one the page already showed
+        // or the one the call began: the address is put in step with it, so a
+        // reload comes back to this conversation rather than to the list
+        // (SESS-11, SESS-16).
+        if (message.session_id) {
+          root.dataset.session = message.session_id
+          if (window.location.pathname !== `/sessions/${message.session_id}`) {
+            window.history.replaceState(null, "", `/sessions/${message.session_id}`)
+          }
+        }
         break
       case "log":
         appendLog(message)
@@ -285,7 +295,10 @@ export function mountCall() {
       if (ws && ws.readyState === WebSocket.OPEN) ws.send(event.data)
     }
 
-    ws.onopen = () => ws.send(JSON.stringify({type: "start"}))
+    // The session this call continues, from the page it was opened on: the one
+    // the page shows, or none — and the server answers with the session the call
+    // is in (SESS-10, SESS-11, XPORT-4).
+    ws.onopen = () => ws.send(JSON.stringify({type: "start", session_id: root.dataset.session || null}))
     ws.onmessage = onMessage
     ws.onclose = () => {
       notice("(socket closed)")

@@ -1,10 +1,12 @@
 defmodule VoiceAssistantWeb.CallSocketTest do
   use VoiceAssistantWeb.ConnCase
 
-  alias VoiceAssistant.Call
+  alias VoiceAssistant.{Call, Session}
   alias VoiceAssistantWeb.{CallSocket, Endpoint}
 
-  defp start_message(id), do: Jason.encode!(%{type: "start", call_id: id})
+  defp start_message(id, session_id \\ nil) do
+    Jason.encode!(%{type: "start", call_id: id, session_id: session_id})
+  end
 
   # The socket is mounted with `Phoenix.Endpoint.socket/3`, so the transport
   # runs `connect/1` before any WebSock callback: a module that implements only
@@ -38,6 +40,55 @@ defmodule VoiceAssistantWeb.CallSocketTest do
     assert %{"type" => "started", "call_id" => ^id} = Jason.decode!(reply)
     assert state.call == id
     on_exit(fn -> Call.close(id) end)
+  end
+
+  # XPORT-4, SESS-10: the start names the session the call continues, and the
+  # answer names it back.
+  test "a start continues the session it names (XPORT-4, SESS-10)" do
+    id = "socket-#{System.unique_integer([:positive])}"
+    session = Session.begin()
+    {:ok, state} = CallSocket.init(%{})
+
+    assert {:push, {:text, reply}, state} =
+             CallSocket.handle_in({start_message(id, session), [opcode: :text]}, state)
+
+    assert state.call == id
+
+    assert %{"type" => "started", "call_id" => ^id, "session_id" => ^session} =
+             Jason.decode!(reply)
+
+    assert Call.session(id) == session
+    on_exit(fn -> Call.close(id) end)
+  end
+
+  # XPORT-4, SESS-11: a start that names no session begins one, and the page is
+  # told which.
+  test "a start that names no session begins one (XPORT-4, SESS-11)" do
+    id = "socket-#{System.unique_integer([:positive])}"
+    {:ok, state} = CallSocket.init(%{})
+
+    assert {:push, {:text, reply}, _state} =
+             CallSocket.handle_in({start_message(id), [opcode: :text]}, state)
+
+    assert %{"type" => "started", "call_id" => ^id, "session_id" => session} =
+             Jason.decode!(reply)
+
+    assert Session.exists?(session)
+    on_exit(fn -> Call.close(id) end)
+  end
+
+  # XPORT-4, SESS-8: a call asked to continue a session that is not there is
+  # refused with a reason, rather than quietly beginning another conversation.
+  test "a start that continues a session that is not there is refused (XPORT-4, SESS-8)" do
+    id = "socket-#{System.unique_integer([:positive])}"
+    {:ok, state} = CallSocket.init(%{})
+
+    assert {:push, {:text, reply}, ^state} =
+             CallSocket.handle_in({start_message(id, "no-such-session"), [opcode: :text]}, state)
+
+    assert %{"type" => "error", "error" => error} = Jason.decode!(reply)
+    assert error =~ "no such session"
+    assert Call.state(id) == nil
   end
 
   test "audio before a start is refused, and the socket stays open (XPORT-8)" do

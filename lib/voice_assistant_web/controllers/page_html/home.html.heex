@@ -10,30 +10,37 @@
       voice, and <code>OPENROUTER_API_KEY</code> for the model.
     </p>
 
-    <div id="call" class="mt-8 rounded-box bg-base-200 p-6">
-      <div class="flex flex-wrap items-center gap-4">
-        <button id="call-mic" type="button" class="btn btn-primary">Enable microphone</button>
-        <span id="call-state" class="badge badge-ghost">idle</span>
-        <span id="call-timing" class="text-sm text-base-content/60"></span>
+    <div id="sessions" class="mt-8">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <h2 class="text-lg font-semibold tracking-tight">Sessions</h2>
+        <.form for={%{}} id="new-session" action={~p"/sessions"} method="post">
+          <button type="submit" class="btn btn-sm">New session</button>
+        </.form>
       </div>
-
-      <div class="mt-6 h-2 w-full overflow-hidden rounded-box bg-base-300">
-        <div id="call-level" class="h-full w-0 bg-primary transition-[width] duration-75"></div>
-      </div>
-
-      <p
-        id="call-transcript"
-        class="mt-6 min-h-16 whitespace-pre-wrap text-sm leading-6 text-base-content/80"
-      >
+      <p class="mt-2 text-sm leading-6 text-base-content/70">
+        A session is one conversation, kept between calls: the one below is the one
+        you were last in, and any of them can be continued from its page.
       </p>
 
-      <pre
-        id="call-log"
-        data-lines={@call_log_lines}
-        class="mt-4 h-64 overflow-auto rounded-box bg-base-300 p-3 font-mono text-xs leading-5 whitespace-pre-wrap text-base-content/70"
-      >
-      </pre>
+      <%= if @sessions == [] do %>
+        <p id="no-sessions" class="mt-3 text-sm leading-6 text-base-content/50">
+          Nothing yet — enable the microphone below and say something.
+        </p>
+      <% else %>
+        <ul id="session-list" class="mt-3 divide-y divide-base-300 text-sm">
+          <%= for session <- @sessions do %>
+            <li class="flex flex-wrap items-baseline justify-between gap-2 py-2">
+              <a href={~p"/sessions/#{session.id}"} class="link">{session_name(session)}</a>
+              <span class="text-xs text-base-content/50">
+                {session.lines} lines · {when_text(session.last_used_at)}
+              </span>
+            </li>
+          <% end %>
+        </ul>
+      <% end %>
     </div>
+
+    <CallComponents.call_panel session={@session} turns={@turns} call_log_lines={@call_log_lines} />
 
     <div id="lab-pages" class="mt-8">
       <h2 class="text-lg font-semibold tracking-tight">The stage lab</h2>
