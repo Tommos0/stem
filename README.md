@@ -122,13 +122,35 @@ on.
 ### A local voice, with no vendor and no key
 
 Piper is a local speech engine with an HTTP service in front of it, and it is one
-of the synthesis vendors a lab page offers (`specs/piper.md`). Nothing here
-installs it or starts it — run it beside the app:
+of the synthesis vendors a lab page offers (`specs/piper.md`). The app installs
+nothing and starts nothing: Piper is a program on the machine, run as a service
+of its own, and the app only speaks to the address it listens on. Install it
+into a directory of its own, with the voices this machine should have:
 
 ```sh
-python3 -m pip install 'piper-tts[http]'
-python3 -m piper.download_voices en_US-lessac-medium
-python3 -m piper.http_server -m en_US-lessac-medium     # 127.0.0.1:5000
+PIPER_HOME=${PIPER_HOME:-$HOME/.local/share/piper}
+python3 -m venv "$PIPER_HOME/venv"
+"$PIPER_HOME/venv/bin/python" -m pip install 'piper-tts[http]'
+"$PIPER_HOME/venv/bin/python" -m piper.download_voices \
+  --download-dir "$PIPER_HOME/voices" nl_NL-mls-medium en_US-lessac-medium
+```
+
+`deploy/piper.service` is the unit that runs it: it names the voice the service
+loads at start, the address (`127.0.0.1:5000`), and the directory the voices
+were downloaded into. Install it with that directory substituted, the way the
+dev server's unit is installed:
+
+```sh
+sed "s|@PIPER_HOME@|$PIPER_HOME|g" deploy/piper.service \
+  >"${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/piper.service"
+systemctl --user daemon-reload && systemctl --user enable --now piper
+```
+
+A voice a request names is loaded when it is asked for, so the log is where a
+voice that is not found shows up, and where the voice it started with is:
+
+```sh
+journalctl --user -u piper -f
 ```
 
 Then open http://localhost:4010/lab/tts, pick Piper, and what is in the text box

@@ -1,5 +1,37 @@
 # Voice notes
 
+## Piper on this machine
+
+The local voice is installed on this machine and runs as a systemd user service
+of its own (`deploy/piper.service`, `specs/deploy.md`, DEPLOY-8 to DEPLOY-12):
+`piper.service` listening on `127.0.0.1:5000`, its installation in
+`~/.local/share/piper` — a venv in `venv/`, the voices in `voices/` — started
+with `nl_NL-mls-medium` and answering for any voice in that directory. `GET
+/info` says which voice it has loaded and how many speakers it has, and
+`journalctl --user -u piper -f` says which voice a request named and whether it
+was found. `PIPER_VOICES` in the project's `.env` is what the lab page's picker
+offers, so it has to name the voices this directory holds.
+
+Measured through the provider against that service (a probe of the shape of
+`dev/probe_piper.exs`, one clause of 63 characters, so no clause cut):
+
+| voice | first frame | clause done |
+| --- | --- | --- |
+| `nl_NL-mls-medium`, warm | 365–430 ms | 440–473 ms |
+| `nl_NL-mls-medium`, first clause after start | 474–496 ms | 508–541 ms |
+| `en_US-lessac-medium`, first clause after start | 665–1000 ms | 686–1024 ms |
+
+Each row is the range over the runs taken so far, minutes apart. The spread is
+machine load and not the voice — synthesis is CPU-bound, and the slower run of
+each row was taken while the box was also running the suite — so a number here
+is only as good as the machine being otherwise idle.
+
+The service answers a clause's whole WAV, so the first frame *is* the clause's
+synthesis and that is the silence between two clauses (`LAT-3`, 500 ms): the
+Dutch medium voice sits on the ceiling for a clause of this length and goes over
+it for a longer one. Whether a call can be given the local voice is that number
+(`specs/piper.md`, LAT-8, and the open decision in `specs/plans/build-order.md`).
+
 Topic notes for the audio path. The requirements are in `specs/pipeline.md`,
 `specs/latency.md`, `specs/turn-taking.md` and `specs/transport.md`; this is the
 practical knowledge that does not belong in a requirement.

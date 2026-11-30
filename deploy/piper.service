@@ -1,0 +1,31 @@
+# systemd user unit for the Piper speech service (specs/deploy.md, DEPLOY-8 to
+# DEPLOY-12; specs/piper.md). Piper is a program on the machine, not a library
+# in the app, so it runs as a service of its own and the app only speaks to the
+# address it listens on.
+#
+# Install it with the installation's own root substituted, from the repository:
+#
+#     sed "s|@PIPER_HOME@|$PIPER_HOME|g" deploy/piper.service \
+#       >"${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/piper.service"
+#     systemctl --user daemon-reload && systemctl --user enable --now piper
+
+[Unit]
+Description=Piper speech synthesis service (http://127.0.0.1:5000)
+
+[Service]
+Type=simple
+WorkingDirectory=@PIPER_HOME@
+# The voice the service loads at start. The others in the data directory below
+# are loaded when a request names one (PIPER-2), so this is only which voice a
+# request that names none is answered in (PIPER-7).
+Environment=PIPER_VOICE=nl_NL-mls-medium
+ExecStart=@PIPER_HOME@/venv/bin/python -m piper.http_server --host 127.0.0.1 --port 5000 --data-dir @PIPER_HOME@/voices -m ${PIPER_VOICE}
+# The server loads a voice into memory and takes seconds to come up, so a
+# failure is worth a restart rather than a unit that stays down.
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
