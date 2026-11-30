@@ -55,6 +55,40 @@ config :voice_assistant, :tts,
   voice: "autumn",
   api_key: System.get_env("GROQ_API_KEY")
 
+# The local voice (PIPER-7): where the Piper service runs, which is environment
+# and not code, as a key is. Nothing else about it is configuration — it has no
+# vendor and no key to authorise with (PROV-13).
+config :voice_assistant, :piper, url: System.get_env("PIPER_URL", "http://127.0.0.1:5000")
+
+# And which voices this machine has installed (PIPER-9), which the lab offers
+# instead of a list of its own: a voice the service does not have is a page that
+# fails its call rather than its picker (LAB-7). Nothing named is no change.
+case System.get_env("PIPER_VOICES") do
+  nil ->
+    :ok
+
+  "" ->
+    :ok
+
+  voices ->
+    installed =
+      voices |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+
+    lab = Application.get_env(:voice_assistant, :lab, [])
+    vendors = Keyword.get(lab, :vendors, %{})
+
+    tts =
+      Enum.map(Map.get(vendors, :tts, []), fn
+        %{provider: VoiceAssistant.Speech.TTS.Piper} = vendor ->
+          %{vendor | models: installed, voices: installed}
+
+        vendor ->
+          vendor
+      end)
+
+    config :voice_assistant, :lab, Keyword.put(lab, :vendors, Map.put(vendors, :tts, tts))
+end
+
 # A stage's request goes through the proxy the environment names, when it names
 # one (PROV-10): Req and Finch do not read those variables themselves, so
 # without this a network behind a proxy fails every stage on name resolution.

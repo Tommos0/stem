@@ -45,6 +45,11 @@ thing all of them actually have in common.
   hands the stage each stretch of that audio as the vendor writes it, and the
   stage frames and emits those stretches before the vendor's answer for the
   clause is complete.
+- **PROV-13** A provider whose vendor is a service on this machine reads no key
+  and is handed no proxy, because the environment's proxy is not what reaches it
+  (`specs/piper.md`, PIPER); a stage that cannot reach its vendor — the service
+  or the network — fails with a message naming the stage rather than raising
+  (PROV-7).
 
 ## Configuration
 
@@ -67,6 +72,10 @@ environment through `config/runtime.exs`; it is never written into the tree, and
 its variable is named for the vendor — `GROQ_API_KEY` for Groq — so the stage and
 its vendor read the same in configuration and in the environment.
 
+A stage can also be pointed at a service on this machine, which has no vendor and
+no key: `specs/piper.md` (PIPER) configures it with the address to reach it at
+and nothing to authorise (PROV-13).
+
 The proxy is not a per-stage setting (PROV-10): a stage hands its request the
 proxy the environment names, because the HTTP client does not read those
 variables itself, and a network that needs one is otherwise a network where
@@ -76,8 +85,9 @@ every stage fails on name resolution.
 
 - Streaming vendors that speak WebSocket rather than HTTP chunks: an adapter for
   one is a later provider, and nothing in the behaviours assumes HTTP.
-- Local models (`whisper.cpp`, `llama.cpp`, Piper), which are candidate providers
-  of the same three behaviours.
+- Local models (`whisper.cpp`, `llama.cpp`), which are candidate providers of
+  the same three behaviours. Piper, the local voice, was one of these and is
+  built: it is `specs/piper.md` (PIPER).
 - Automatic performance-based selection between two providers for one stage.
 
 ## Implementation
@@ -105,6 +115,10 @@ every stage fails on name resolution.
   provider shares: the clauses in the order they were given, one request at a
   time, and the audio framed as the transport writes it (PROV-2, PROV-5,
   PROV-9, PROV-12)
+- `lib/voice_assistant/speech/tts/wav.ex` — the WAV a synthesis vendor answers
+  with, walked as it arrives: the rate its header names, the audio handed over
+  where it lands, and a `data` chunk of a known length read as the audio it is
+  (PROV-5, PROV-9, PROV-12)
 - `lib/voice_assistant/speech/tts/groq.ex` — Groq's speech endpoint, which is
   the OpenAI shape: the audio of one clause, read as it arrives (PROV-5,
   PROV-7, PROV-8, PROV-9, PROV-10, PROV-12)
@@ -121,5 +135,6 @@ every stage fails on name resolution.
 - `test/voice_assistant/chat/llm_test.exs` (PROV-2, PROV-4) — a model stage is opened, given a context, read as text deltas and a tool call arrive, and closed at the stop reason; closing it ends the stream and stopping it abandons it rather than waiting for the rest.
 - `test/voice_assistant/chat/llm/openrouter_test.exs` (PROV-4, PROV-7, PROV-8, PROV-9, PROV-10) — the request built and the answer parsed against an in-process `Plug`: the model and the messages sent, the bearer key, and the text deltas, the tool call and the stop reason read out of a streamed body; a missing key, an HTTP error and an unexpected payload each come back as an error rather than a crash.
 - `test/voice_assistant/speech/tts_test.exs` (PROV-2, PROV-5, PROV-9, PROV-12) — a stage is opened, given clauses and read as the audio for them arrives, framed as the transport writes (XPORT-2); a clause whose audio the provider hands over in parts is framed as the parts arrive, so its first frames are out before the provider has finished; two clauses are spoken in the order they were given, one request at a time; closing ends the stream once what was given is spoken; stopping abandons the clause in flight, so the vendor is asked for nothing more; a provider that fails, raises or never answers arrives as an event and never as a crash.
-- `test/voice_assistant/speech/tts/groq_test.exs` (PROV-5, PROV-7, PROV-8, PROV-9, PROV-12) — the request built against an in-process `Plug`: the model, the voice, the clause and the bearer key it posts, and the audio parsed back out of a WAV answer — at the rate that answer's own header names, and from its `data` chunk rather than from the chunk after `fmt `, the RIFF and data lengths being the `0xFFFFFFFF` a streaming encoder writes; a chunked answer's audio reaches the stage chunk by chunk, and comes to the same bytes as that answer read at once; a missing key, an HTTP error, an answer that is not audio and a WAV that is not PCM16 mono each come back as an error.
+- `test/voice_assistant/speech/tts/groq_test.exs` (PROV-5, PROV-7, PROV-8, PROV-9, PROV-12) — the request built against an in-process `Plug`: the model, the voice, the clause and the bearer key it posts, and the audio parsed back out of a WAV answer — at the rate that answer's own header names, and from its `data` chunk rather than from the chunk after `fmt `, the RIFF and data lengths being the `0xFFFFFFFF` a streaming encoder writes; and the same answer with the lengths an encoder that holds the whole answer before it answers writes, which is the same audio rather than an answer with none in it; a chunked answer's audio reaches the stage chunk by chunk, and comes to the same bytes as that answer read at once; a missing key, an HTTP error, an answer that is not audio and a WAV that is not PCM16 mono each come back as an error.
+- No test: PROV-13 — the local provider it describes is `specs/piper.md`, which accounts for it: its own tests stand in `test/voice_assistant/speech/tts/piper_test.exs`.
 - `test/voice_assistant/audio_test.exs` (PROV-5, PROV-12) — a vendor's 24 kHz or 48 kHz clip comes back at the transport's 16 kHz, a second of it for a second of it and with the tone where it was, rather than folded down into the speech band; and the streaming resampler gives the same bytes as that whole-clip resample, whatever chunk sizes the clip is fed in.

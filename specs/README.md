@@ -106,6 +106,7 @@ introduces it.
 | [Call log](call-log.md) | `LOG` | What a call says it did while it does it: every pipeline event as a line on the control channel, shown beside the transcript so a strange call can be read |
 | [Stage lab](lab.md) | `LAB` | One page per stage and per adjacent pair, on the same socket and the same call process, so a silent failure can be traced to the stage that caused it, a trace of a whole call event by event, and the audio each request was given, playable |
 | [Providers](providers.md) | `PROV` | STT, LLM and TTS as streaming, cancellable behaviours, so a vendor is configuration and never a dependency of the pipeline |
+| [Piper, a local voice](piper.md) | `PIPER` | Synthesis from a Piper service on this machine: no vendor, no key, one clause per request |
 | [Sessions](session.md) | `SESS` | One durable conversation and the calls made in it: supervised and registered by id, gone when they crash rather than resurrected without a client, and continued from the main page |
 | [Tools and capabilities](tools.md) | `TOOL` | The agent's tools, scoped by a capability grant fixed at call start; deadlined, jailed, logged, and never approved mid-sentence |
 | [Session transcript](conversation.md) | `CONV` | Append-only NDJSON per session; the model's context is built from finals and tool events, never from partials |

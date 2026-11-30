@@ -113,9 +113,33 @@ Done when: a change that adds 300 ms to the pipeline fails `mix precommit`.
   assistant at all, where a mistake is spoken rather than clicked. Settle it
   with a spec before building the second tool that writes anything.
 
+## 9. A local voice — Piper — code in, unmeasured
+
+- A synthesis provider for a Piper service on this machine (`specs/piper.md`,
+  PIPER-1 to PIPER-9), and the WAV reader both HTTP synthesis providers read
+  their answers with
+- No key and no vendor: a call's `:tts` stage is pointed at it by configuration
+  alone, and a lab page can be run on it (PROV-6, PROV-13, LAB-7)
+- The README says how to run the service: `python3 -m pip install
+  'piper-tts[http]'`, `python3 -m piper.download_voices <voice>`,
+  `python3 -m piper.http_server -m <voice>`
+
+Done when: a lab page speaks a clause through Piper, and the clause's synthesis
+time on this machine is in the commit message (LAT-8). A voice whose synthesis of
+a clause does not fit inside `:clause_gap_ms` (LAT-3) is not one a call can be
+given, and the open decision below is settled with that number.
+
+Not measured: the provider, the lab entry and the configuration are in
+(`lib/voice_assistant/speech/tts/piper.ex`), tested against an in-process `Plug`
+(PIPER-8) — which says what the code does and nothing about this machine. Neither
+Piper nor a voice is installed here, so no clause has been spoken through it and
+the number is still open.
+
 ## Open decisions for the user
 
 - The transport: WebSocket + PCM for v1, WebRTC later (`XPORT`, out of scope).
 - Whether the app keeps the name `VoiceAssistant` in a repo called `stem`.
 - Whether a wake word is wanted (an always-listening browser tab is not the same
   product as a wake word, and the specs assume the former).
+- Whether the local voice becomes the `:tts` stage of a call (`specs/piper.md`),
+  once its synthesis on this machine is measured against `LAT-3`.

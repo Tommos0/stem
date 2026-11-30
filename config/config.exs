@@ -185,6 +185,16 @@ config :voice_assistant, :lab,
         provider: VoiceAssistant.Speech.TTS.Groq,
         models: ["canopylabs/orpheus-v1-english"],
         voices: ["autumn", "diana", "hannah", "austin", "daniel", "troy"]
+      },
+      # The local voice (PIPER-9). Piper's voice *is* its model file, so the two
+      # pickers are offered the same names, and the one below is what to try when
+      # the machine has not said which voices it has installed: `PIPER_VOICES`
+      # names them in `config/runtime.exs`.
+      %{
+        name: "Piper",
+        provider: VoiceAssistant.Speech.TTS.Piper,
+        models: ["en_US-lessac-medium"],
+        voices: ["en_US-lessac-medium"]
       }
     ]
   }

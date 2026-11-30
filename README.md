@@ -98,6 +98,32 @@ phase 4 lands. Nothing loads a `.env` file, no key is ever committed, and withou
 one the stage fails its utterance with a message naming it while the call carries
 on.
 
+### A local voice, with no vendor and no key
+
+Piper is a local speech engine with an HTTP service in front of it, and it is one
+of the synthesis vendors a lab page offers (`specs/piper.md`). Nothing here
+installs it or starts it — run it beside the app:
+
+```sh
+python3 -m pip install 'piper-tts[http]'
+python3 -m piper.download_voices en_US-lessac-medium
+python3 -m piper.http_server -m en_US-lessac-medium     # 127.0.0.1:5000
+```
+
+Then open http://localhost:4010/lab/tts, pick Piper, and what is in the text box
+is spoken by the service. Which voices the picker offers is the machine's own
+list, so a server started with
+`PIPER_VOICES=nl_NL-mls-medium,en_US-lessac-medium` offers exactly those, and
+`PIPER_URL` moves the address when the service is not on
+`http://127.0.0.1:5000`.
+
+A call speaks with it once the `:tts` stage is pointed at it, which is a
+configuration change — and one to make with a number in hand: the service answers
+with a clause's whole audio, so the silence between two clauses is one clause's
+synthesis, and that is the gap `specs/latency.md` (LAT-3) bounds at 500 ms. A
+medium voice is 22.05 kHz; whether it fits is measured on the machine that will
+run it, not assumed, and it has not been measured here.
+
 ## Tests
 
 ```sh

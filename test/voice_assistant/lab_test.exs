@@ -236,6 +236,12 @@ defmodule VoiceAssistant.LabTest do
                provider: VoiceAssistant.Speech.TTS.Groq,
                models: tts_models,
                voices: voices
+             },
+             %{
+               name: "Piper",
+               provider: VoiceAssistant.Speech.TTS.Piper,
+               models: piper_voices,
+               voices: piper_offered
              }
            ] =
              vendors.tts
@@ -243,6 +249,31 @@ defmodule VoiceAssistant.LabTest do
     assert "canopylabs/orpheus-v1-english" in tts_models
     assert "autumn" in voices
     assert hd(vendors.tts).provider == original.providers.tts
+
+    # The local voice is offered beside the vendor rather than instead of it
+    # (PIPER-9), and piper's voice is its model file, so the two pickers are
+    # offered the same names.
+    assert "en_US-lessac-medium" in piper_voices
+    assert piper_offered == piper_voices
+
+    # And a page run on the tree's own configuration can be pointed at it: the
+    # choice reaches the stage as piper, with the voice the page picked
+    # (PIPER-9, LAB-7, LAB-9). The setup points the lab at the fakes, so the
+    # tree's own configuration is put back for this.
+    put_lab(original.lab[:vendors])
+
+    assert {:ok, chosen} =
+             Lab.choice("tts", %{
+               "tts" => %{
+                 "vendor" => "Piper",
+                 "model" => "en_US-lessac-medium",
+                 "voice" => "en_US-lessac-medium"
+               }
+             })
+
+    assert chosen[:tts][:provider] == VoiceAssistant.Speech.TTS.Piper
+    assert chosen[:tts][:model] == "en_US-lessac-medium"
+    assert chosen[:tts][:voice] == "en_US-lessac-medium"
   end
 
   # LAB-8: a vendor, a model, a voice or a stage configuration does not offer is
