@@ -1,107 +1,85 @@
 defmodule VoiceAssistant.VAD do
   @moduledoc """
-  Energy voice-activity detection with hysteresis (TURN-3).
+  Voice-activity detection as a call runs it (TURN-3, TURN-13).
 
-  Speech starts when frames above `:speech_threshold` have accumulated for
-  `:onset_confirm_ms` — a run, not one frame that visited the threshold, so a
-  keypress or a door is not speech (TURN-10) — and ends when the level has
-  stayed under `:end_threshold` for `:silence_ms`. Two thresholds rather than
-  one, because a single one starts and ends an utterance on the same breath.
+  A detector decides when the user's speech starts and ends from the inbound
+  frames, and how much of what it heard was really speech (TURN-10, TURN-11).
+  Which detector a call runs is configuration: the level-based one on the frames
+  (`VoiceAssistant.VAD.Energy`), or a model-based one that scores them
+  (`VoiceAssistant.VAD.Silero`, `specs/sherpa.md`, SHERPA-9). The hysteresis is
+  `VoiceAssistant.VAD.Policy` whichever it is, so which detector a call runs
+  changes what the audio is judged by and not what the judgement is.
 
-  How much of the utterance was above the threshold is kept as well, so that the
-  call can drop what is too short to be worth transcribing (TURN-11).
+  The level of the audio just fed is kept, so the call can say what it heard at
+  the moment it decided: the onset line a strange call is read from (LOG-3). For
+  a model-based detector that number is a score and not a level (SHERPA-10).
 
-  The level of the frame just fed is kept on the struct, so the call can say
-  what it heard at the moment it decided: the onset line a strange call is read
-  from (LOG-3).
-
-  The silence window is counted in the milliseconds of audio that arrive, taken
-  from each frame's own length, not from a configured frame size: the transport
-  allows frames up to 100 ms (`specs/transport.md`, XPORT-2), so a window
-  counted per frame rather than per millisecond would stretch to four seconds
-  for a browser that sends 100 ms frames.
+  A detector may fail to decide at all — a model does not answer — and then it
+  answers `{:error, message}` naming itself: the call logs it and counts the
+  audio as no speech, so a detector that is down costs a reply rather than the
+  call, and a call nothing is being said in ends by its own timeout (TURN-9,
+  SHERPA-13).
   """
 
-  alias VoiceAssistant.Audio
+  @type event :: :none | :speech_start | :speech_end | {:error, String.t()}
+  @type t :: %__MODULE__{provider: module(), detector: term()}
 
-  defstruct sample_rate: 16_000,
-            frame_ms: 20,
-            speech_threshold: 0.045,
-            end_threshold: 0.02,
-            silence_ms: 800,
-            onset_confirm_ms: 120,
-            speaking?: false,
-            quiet_ms: 0,
-            speech_ms: 0,
-            spoken_ms: 0,
-            level: 0.0
+  defstruct provider: VoiceAssistant.VAD.Energy, detector: nil
 
-  @type event :: :none | :speech_start | :speech_end
-  @type t :: %__MODULE__{}
-
-  def new(opts \\ []), do: struct(__MODULE__, opts)
-
-  def speaking?(%__MODULE__{speaking?: speaking?}), do: speaking?
+  @doc "The detector's own state, which it alone reads."
+  @callback new(opts :: keyword()) :: term()
+  @callback push(state :: term(), frame :: binary()) :: {term(), event()}
+  @callback speaking?(state :: term()) :: boolean()
+  @callback spoken_ms(state :: term()) :: non_neg_integer()
+  @callback level(state :: term()) :: float()
+  @callback end_threshold(state :: term()) :: number()
+  @callback close(state :: term()) :: :ok
 
   @doc """
-  How much of the utterance was audio above the speech threshold, in
-  milliseconds (TURN-11).
+  A detector under `opts`: whatever the configured `:provider` is handed
+  (TURN-13), the level-based one when none is named.
   """
-  @spec spoken_ms(t()) :: non_neg_integer()
-  def spoken_ms(%__MODULE__{spoken_ms: spoken}), do: spoken
+  @spec new(keyword()) :: t()
+  def new(opts \\ []) do
+    provider = Keyword.get(opts, :provider) || VoiceAssistant.VAD.Energy
+    %__MODULE__{provider: provider, detector: provider.new(opts)}
+  end
 
   @doc "Feeds one frame. Returns the detector's new state and what happened."
   @spec push(t(), binary()) :: {t(), event()}
-  def push(%__MODULE__{} = vad, frame) do
-    level = Audio.rms(frame)
-    ms = duration_ms(vad, frame)
-    vad = %{vad | level: level}
-
-    cond do
-      not vad.speaking? and level >= vad.speech_threshold ->
-        onset(vad, ms)
-
-      not vad.speaking? ->
-        # A frame under the threshold breaks the run: onset is audio that stays
-        # above it rather than audio that visited it (TURN-10).
-        {%{vad | speech_ms: 0}, :none}
-
-      level < vad.end_threshold ->
-        quiet = vad.quiet_ms + ms
-
-        if quiet >= vad.silence_ms do
-          {%{vad | speaking?: false, quiet_ms: 0}, :speech_end}
-        else
-          {%{vad | quiet_ms: quiet}, :none}
-        end
-
-      true ->
-        # Neither speech nor silence: it holds the utterance open, and only what
-        # clears the threshold counts as speech (TURN-11).
-        spoken = if level >= vad.speech_threshold, do: vad.spoken_ms + ms, else: vad.spoken_ms
-        {%{vad | quiet_ms: 0, spoken_ms: spoken}, :none}
-    end
+  def push(%__MODULE__{provider: provider, detector: detector}, frame) do
+    {detector, event} = provider.push(detector, frame)
+    {%__MODULE__{provider: provider, detector: detector}, event}
   end
 
-  # The run of audio above the threshold that has to accumulate before the
-  # detector calls it speech (TURN-10). What it spans is the utterance's first
-  # speech, so the minimum counts it (TURN-11).
-  defp onset(vad, ms) do
-    run = vad.speech_ms + ms
+  @spec speaking?(t()) :: boolean()
+  def speaking?(%__MODULE__{provider: provider, detector: detector}),
+    do: provider.speaking?(detector)
 
-    if run >= vad.onset_confirm_ms do
-      {%{vad | speaking?: true, quiet_ms: 0, speech_ms: 0, spoken_ms: run}, :speech_start}
-    else
-      {%{vad | speech_ms: run}, :none}
-    end
-  end
+  @doc """
+  How much of the utterance was audio the detector called speech, in
+  milliseconds (TURN-11).
+  """
+  @spec spoken_ms(t()) :: non_neg_integer()
+  def spoken_ms(%__MODULE__{provider: provider, detector: detector}),
+    do: provider.spoken_ms(detector)
 
-  # What a frame really is, in milliseconds of audio; `frame_ms` is only the
-  # answer for a frame that carries none.
-  defp duration_ms(%__MODULE__{sample_rate: rate, frame_ms: fallback}, frame) do
-    case byte_size(frame) do
-      0 -> fallback
-      bytes -> round(bytes / 2 * 1000 / rate)
-    end
-  end
+  @doc "The level — or the score — of the audio last fed (LOG-3, SHERPA-10)."
+  @spec level(t()) :: float()
+  def level(%__MODULE__{provider: provider, detector: detector}), do: provider.level(detector)
+
+  @doc """
+  The level under which audio counts as silence for the hold between two
+  utterances (TURN-12).
+  """
+  @spec end_threshold(t()) :: number()
+  def end_threshold(%__MODULE__{provider: provider, detector: detector}),
+    do: provider.end_threshold(detector)
+
+  @doc """
+  Ends the detector: whatever it was holding is released, and a model-based one
+  tells the service to drop this call's state (SHERPA-11).
+  """
+  @spec close(t()) :: :ok
+  def close(%__MODULE__{provider: provider, detector: detector}), do: provider.close(detector)
 end

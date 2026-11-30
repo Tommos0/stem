@@ -181,6 +181,13 @@ config :voice_assistant, :lab,
         name: "Groq",
         provider: VoiceAssistant.Speech.STT.Groq,
         models: ["whisper-large-v3-turbo", "whisper-large-v3"]
+      },
+      # The local recogniser (SHERPA-15): parakeet, transcribed by the speech
+      # service on this machine rather than by a vendor.
+      %{
+        name: "Parakeet",
+        provider: VoiceAssistant.Speech.STT.Sherpa,
+        models: ["sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"]
       }
     ],
     llm: [
@@ -210,6 +217,14 @@ config :voice_assistant, :lab,
         provider: VoiceAssistant.Speech.TTS.Piper,
         models: ["en_US-lessac-medium"],
         voices: ["en_US-lessac-medium"]
+      },
+      # And the same voices through the speech service (SHERPA-15), which
+      # `SHERPA_VOICES` names when the machine has said which it has.
+      %{
+        name: "Sherpa",
+        provider: VoiceAssistant.Speech.TTS.Sherpa,
+        models: ["nl_NL-alex-medium"],
+        voices: ["nl_NL-alex-medium"]
       }
     ]
   }

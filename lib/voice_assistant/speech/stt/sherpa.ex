@@ -1,0 +1,93 @@
+defmodule VoiceAssistant.Speech.STT.Sherpa do
+  @moduledoc """
+  Parakeet, recognised by the local speech service (`specs/sherpa.md`, SHERPA-6
+  to SHERPA-8).
+
+  The service transcribes a buffer rather than a socket, so the streaming the
+  pipeline needs is built on `VoiceAssistant.Speech.STT.Stream`: the audio so far
+  is posted to `{url}/asr` again as the user speaks, and the stable prefix of the
+  successive hypotheses is the partial — the same rolling hypothesis every HTTP
+  recogniser shares (PROV-11). What goes over the wire is the audio itself, PCM16
+  16 kHz mono, which is the format the transport already delivers
+  (`specs/transport.md`, XPORT-3), so nothing is wrapped and nothing is
+  re-encoded.
+
+  There is no vendor and no key (SHERPA-8, PROV-13): the service is on this
+  machine, so this provider reads no key and hands its request no proxy
+  (PROV-10).
+
+  `:plug` points the request at an in-process `Plug` instead of the service,
+  which is how its request building and response parsing are tested with nothing
+  installed and no network (SHERPA-14, PROV-8, `specs/harness.md`, HARNESS-6).
+  """
+
+  @behaviour VoiceAssistant.Speech.STT
+
+  alias VoiceAssistant.Speech.STT.Stream
+
+  # Where the local speech service listens when nothing names another address
+  # (SHERPA-2).
+  @url "http://127.0.0.1:5001"
+
+  @impl true
+  def defaults do
+    [
+      provider: __MODULE__,
+      url: url(),
+      # The parakeet transducer the service loads, and the two settings that pace
+      # a hypothesis (SHERPA-7).
+      model: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+      partial_interval_ms: 500,
+      min_audio_ms: 200,
+      timeout_ms: 10_000,
+      plug: nil
+    ]
+  end
+
+  @impl true
+  def open(owner, tag, settings), do: Stream.start_link(__MODULE__, owner, tag, settings)
+
+  @impl true
+  def transcribe(audio, settings) do
+    request =
+      [
+        url: endpoint(settings, "asr"),
+        params: [model: Keyword.fetch!(settings, :model)],
+        body: audio,
+        headers: [{"content-type", "application/octet-stream"}],
+        receive_timeout: Keyword.get(settings, :timeout_ms, 10_000),
+        # A transcription is not worth retrying: the utterance has moved on by
+        # the time a second attempt answered.
+        retry: false
+      ]
+      |> put_plug(settings)
+
+    case Req.post(request) do
+      {:ok, %{status: 200, body: %{"text" => text}}} when is_binary(text) -> {:ok, text}
+      {:ok, %{status: 200, body: body}} -> {:error, {:unexpected, body}}
+      {:ok, %{status: status}} -> {:error, {:status, status}}
+      {:error, reason} -> {:error, {:request, reason}}
+    end
+  end
+
+  defp put_plug(request, settings) do
+    case Keyword.get(settings, :plug) do
+      nil -> request
+      plug -> Keyword.put(request, :plug, plug)
+    end
+  end
+
+  # The recognition endpoint within the service at `:url` (SHERPA-2, SHERPA-6),
+  # built the way the synthesis provider builds its own: `:url` is the address
+  # the service listens on, and the model is a parameter of the endpoint
+  # (SHERPA-7).
+  defp endpoint(settings, path) do
+    settings |> Keyword.fetch!(:url) |> String.trim_trailing("/") |> Kernel.<>("/" <> path)
+  end
+
+  # Where the service runs (SHERPA-2): `config/runtime.exs` reads `SHERPA_URL`
+  # into the application environment.
+  defp url do
+    Application.get_env(:voice_assistant, :sherpa, []) |> Keyword.get(:url) || @url
+  end
+end

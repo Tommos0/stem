@@ -167,6 +167,63 @@ synthesis, and that is the gap `specs/latency.md` (LAT-3) bounds at 500 ms. A
 medium voice is 22.05 kHz; whether it fits is measured on the machine that will
 run it, not assumed, and it has not been measured here.
 
+## The local speech service
+
+sherpa-onnx is a local runtime that recognises speech with parakeet, speaks with
+piper voices and scores voice activity with silero (`specs/sherpa.md`). Like
+Piper it is a program on the machine, run as a service of its own on
+`127.0.0.1:5001`; the app installs, starts and supervises none of it.
+
+Install it into a directory of its own — `deploy/install-sherpa` makes the
+virtual environment from `deploy/sherpa/requirements.txt`, writes the unit with
+that root substituted, and starts it:
+
+```sh
+deploy/install-sherpa
+```
+
+The models are a choice and are not downloaded for you. The parakeet transducer
+and silero's own model come from the sherpa-onnx releases:
+
+```sh
+SHERPA_HOME=${SHERPA_HOME:-$HOME/.local/share/sherpa}
+base=https://github.com/k2-fsa/sherpa-onnx/releases/download
+
+curl -fL -o "$SHERPA_HOME/models/silero_vad.onnx" \
+  "$base/asr-models/silero_vad.onnx"
+curl -fL -o /tmp/parakeet.tar.bz2 \
+  "$base/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"
+tar -xjf /tmp/parakeet.tar.bz2 -C "$SHERPA_HOME/models"
+
+curl -fL -o /tmp/voice.tar.bz2 \
+  "$base/tts-models/vits-piper-nl_NL-alex-medium.tar.bz2"
+tar -xjf /tmp/voice.tar.bz2 -C "$SHERPA_HOME/voices"
+```
+
+A piper voice is a directory of its own, and its name in the app is its model
+file's: `nl_NL-alex-medium` above, which is also what `SHERPA_VOICES` names for
+the lab's picker. A voice installed while the service runs is offered on the next
+request, so only a voice it does not have at all needs a restart.
+
+The service says what it loaded when it starts, and every request after that:
+
+```sh
+journalctl --user -u sherpa -f
+curl http://127.0.0.1:5001/info
+```
+
+Then open http://localhost:4010/lab/stt, http://localhost:4010/lab/tts or
+http://localhost:4010/lab/vad and pick the service's entry — Parakeet, sherpa, or
+the model-based detector. `SHERPA_URL` moves the address when the service is not
+on `http://127.0.0.1:5001`, and `SHERPA_MODEL_DIR` moves where it looks for its
+models.
+
+A call runs with any of it once the `:stt`, `:tts` or `:vad` stage is pointed at
+it, which is a configuration change — and one to make with a number in hand: this
+service is as fast as the machine, a clause is still answered whole, and the
+detector is asked about every 32 ms of audio, which is a request per window. What
+it measured on this machine is in the commit that added it.
+
 ## Tests
 
 ```sh

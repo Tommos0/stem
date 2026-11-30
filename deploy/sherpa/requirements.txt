@@ -1,0 +1,7 @@
+sherpa-onnx==2.0.3
+onnxruntime==1.32.0
+numpy==2.5.5
+# The piper voices are spoken through an espeak frontend, which sherpa-onnx 2.x
+# no longer carries for a VITS model of its own (SHERPA-4): piper-tts is that
+# frontend, and it is what these voices were trained with.
+piper-tts==1.8.0

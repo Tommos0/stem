@@ -107,6 +107,7 @@ introduces it.
 | [Stage lab](lab.md) | `LAB` | One page per stage and per adjacent pair, on the same socket and the same call process, so a silent failure can be traced to the stage that caused it, a trace of a whole call event by event, and the audio each request was given, playable |
 | [Providers](providers.md) | `PROV` | STT, LLM and TTS as streaming, cancellable behaviours, so a vendor is configuration and never a dependency of the pipeline |
 | [Piper, a local voice](piper.md) | `PIPER` | Synthesis from a Piper service on this machine: no vendor, no key, one clause per request |
+| [A local speech service](sherpa.md) | `SHERPA` | sherpa-onnx on this machine: parakeet for speech to text, piper voices for synthesis and silero for voice activity, each a provider a stage can be pointed at |
 | [Sessions](session.md) | `SESS` | One durable conversation and the calls made in it: supervised and registered by id, gone when they crash rather than resurrected without a client, and continued from the main page |
 | [Tools and capabilities](tools.md) | `TOOL` | The agent's tools, scoped by a capability grant fixed at call start; deadlined, jailed, logged, and never approved mid-sentence |
 | [Session transcript](conversation.md) | `CONV` | Append-only NDJSON per session; the model's context is built from finals and tool events, never from partials |

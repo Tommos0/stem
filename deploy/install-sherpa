@@ -1,0 +1,41 @@
+#!/bin/sh
+# Install the local speech service as a systemd user service (specs/deploy.md,
+# DEPLOY-17; specs/sherpa.md). No root is needed: the unit goes in the user's own
+# unit directory and the user's own manager starts it.
+#
+#     deploy/install-sherpa
+#
+# The program and its requirements are put in the installation's root, its
+# virtual environment is made there from those requirements, and the unit is
+# written with that root substituted. The models are not downloaded here: which
+# ones a machine runs is a choice, and the README says how (DEPLOY-18).
+
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+home="${SHERPA_HOME:-$HOME/.local/share/sherpa}"
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+unit="$unit_dir/sherpa.service"
+python="${SHERPA_PYTHON:-python3}"
+
+mkdir -p "$home/models" "$home/voices" "$unit_dir"
+cp "$root/deploy/sherpa/server.py" "$root/deploy/sherpa/requirements.txt" "$home/"
+
+if [ ! -x "$home/venv/bin/python" ]; then
+  "$python" -m venv "$home/venv"
+fi
+
+"$home/venv/bin/python" -m pip install --quiet --upgrade pip
+"$home/venv/bin/python" -m pip install --quiet -r "$home/requirements.txt"
+
+sed "s|@SHERPA_HOME@|$home|g" "$root/deploy/sherpa.service" >"$unit"
+echo "wrote $unit"
+
+systemctl --user daemon-reload
+systemctl --user enable --now sherpa.service
+
+echo "models:  $home/models (silero_vad.onnx, a parakeet transducer)"
+echo "voices:  $home/voices (a piper voice, e.g. vits-piper-nl_NL-alex-medium)"
+echo "status:  systemctl --user status sherpa"
+echo "restart: systemctl --user restart sherpa"
+echo "log:     journalctl --user -u sherpa -f"

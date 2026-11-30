@@ -87,7 +87,8 @@ every stage fails on name resolution.
   one is a later provider, and nothing in the behaviours assumes HTTP.
 - Local models (`whisper.cpp`, `llama.cpp`), which are candidate providers of
   the same three behaviours. Piper, the local voice, was one of these and is
-  built: it is `specs/piper.md` (PIPER).
+  built: it is `specs/piper.md` (PIPER), and sherpa-onnx, which runs all
+  three legs on this machine, is `specs/sherpa.md` (SHERPA).
 - Automatic performance-based selection between two providers for one stage.
 
 ## Implementation

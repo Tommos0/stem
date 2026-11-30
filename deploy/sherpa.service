@@ -1,0 +1,30 @@
+# systemd user unit for the local speech service (specs/deploy.md, DEPLOY-14 to
+# DEPLOY-16; specs/sherpa.md). sherpa-onnx is a program on the machine, not a
+# library in the app, so it runs as a service of its own and the app only speaks
+# to the address it listens on.
+#
+# Install it with the installation's own root substituted:
+#
+#     deploy/install-sherpa
+#
+# which also makes the virtual environment and the models' directory. The
+# shipped file names no machine's own path.
+
+[Unit]
+Description=Local speech service (parakeet, piper voices, silero)
+
+[Service]
+Type=simple
+WorkingDirectory=@SHERPA_HOME@
+# The installation's own models and voices, on the address the provider's
+# default names (specs/sherpa.md, SHERPA-2).
+ExecStart=@SHERPA_HOME@/venv/bin/python @SHERPA_HOME@/server.py --host 127.0.0.1 --port 5001 --model-dir @SHERPA_HOME@/models --voice-dir @SHERPA_HOME@/voices
+# The first request loads a model, which takes seconds, so a failure is worth a
+# restart rather than a unit that stays down.
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

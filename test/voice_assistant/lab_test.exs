@@ -212,11 +212,22 @@ defmodule VoiceAssistant.LabTest do
   } do
     vendors = original.lab[:vendors]
 
-    assert [%{name: "Groq", provider: VoiceAssistant.Speech.STT.Groq, models: stt_models}] =
+    assert [
+             %{name: "Groq", provider: VoiceAssistant.Speech.STT.Groq, models: stt_models},
+             %{
+               name: "Parakeet",
+               provider: VoiceAssistant.Speech.STT.Sherpa,
+               models: parakeet_models
+             }
+           ] =
              vendors.stt
 
     assert "whisper-large-v3-turbo" in stt_models
     assert hd(vendors.stt).provider == original.providers.stt
+
+    # SHERPA-15: the local recogniser is offered beside the vendor, as the
+    # parakeet transducer the stage is configured with.
+    assert "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8" in parakeet_models
 
     assert [
              %{
@@ -242,6 +253,12 @@ defmodule VoiceAssistant.LabTest do
                provider: VoiceAssistant.Speech.TTS.Piper,
                models: piper_voices,
                voices: piper_offered
+             },
+             %{
+               name: "Sherpa",
+               provider: VoiceAssistant.Speech.TTS.Sherpa,
+               models: sherpa_voices,
+               voices: sherpa_offered
              }
            ] =
              vendors.tts
@@ -255,6 +272,11 @@ defmodule VoiceAssistant.LabTest do
     # offered the same names.
     assert "en_US-lessac-medium" in piper_voices
     assert piper_offered == piper_voices
+
+    # The service is offered the same way (SHERPA-15): a piper voice is its model
+    # file there too, so the two pickers are offered the same names.
+    assert "nl_NL-alex-medium" in sherpa_voices
+    assert sherpa_offered == sherpa_voices
 
     # And a page run on the tree's own configuration can be pointed at it: the
     # choice reaches the stage as piper, with the voice the page picked
@@ -274,6 +296,31 @@ defmodule VoiceAssistant.LabTest do
     assert chosen[:tts][:provider] == VoiceAssistant.Speech.TTS.Piper
     assert chosen[:tts][:model] == "en_US-lessac-medium"
     assert chosen[:tts][:voice] == "en_US-lessac-medium"
+
+    # And a page can be pointed at the service the same way, recognition as well
+    # as synthesis (SHERPA-15, LAB-7, LAB-9).
+    assert {:ok, sherpa} =
+             Lab.choice("tts", %{
+               "tts" => %{
+                 "vendor" => "Sherpa",
+                 "model" => "nl_NL-alex-medium",
+                 "voice" => "nl_NL-alex-medium"
+               }
+             })
+
+    assert sherpa[:tts][:provider] == VoiceAssistant.Speech.TTS.Sherpa
+    assert sherpa[:tts][:voice] == "nl_NL-alex-medium"
+
+    assert {:ok, parakeet} =
+             Lab.choice("stt", %{
+               "stt" => %{
+                 "vendor" => "Parakeet",
+                 "model" => "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+               }
+             })
+
+    assert parakeet[:stt][:provider] == VoiceAssistant.Speech.STT.Sherpa
+    assert parakeet[:stt][:model] == "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
   end
 
   # LAB-8: a vendor, a model, a voice or a stage configuration does not offer is

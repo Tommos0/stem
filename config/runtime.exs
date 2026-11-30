@@ -60,33 +60,52 @@ config :voice_assistant, :tts,
 # vendor and no key to authorise with (PROV-13).
 config :voice_assistant, :piper, url: System.get_env("PIPER_URL", "http://127.0.0.1:5000")
 
-# And which voices this machine has installed (PIPER-9), which the lab offers
-# instead of a list of its own: a voice the service does not have is a page that
-# fails its call rather than its picker (LAB-7). Nothing named is no change.
-case System.get_env("PIPER_VOICES") do
-  nil ->
-    :ok
+# The local speech service (SHERPA-2, SHERPA-8): where it answers and where the
+# models it was installed with live — environment and not code, as a key is. It
+# has no vendor and no key to authorise with (PROV-13).
+config :voice_assistant,
+       :sherpa,
+       url: System.get_env("SHERPA_URL", "http://127.0.0.1:5001"),
+       model_dir: System.get_env("SHERPA_MODEL_DIR")
 
-  "" ->
-    :ok
+# And which voices this machine has installed (PIPER-9, SHERPA-15), which the lab
+# offers instead of a list of its own: a voice the service does not have is a
+# page that fails its call rather than its picker (LAB-7). Nothing named is no
+# change.
+installed =
+  fn variable ->
+    case System.get_env(variable) do
+      nil ->
+        nil
 
-  voices ->
-    installed =
-      voices |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+      "" ->
+        nil
 
-    lab = Application.get_env(:voice_assistant, :lab, [])
-    vendors = Keyword.get(lab, :vendors, %{})
+      voices ->
+        voices |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+    end
+  end
 
-    tts =
-      Enum.map(Map.get(vendors, :tts, []), fn
-        %{provider: VoiceAssistant.Speech.TTS.Piper} = vendor ->
-          %{vendor | models: installed, voices: installed}
+piper_voices = installed.("PIPER_VOICES")
+sherpa_voices = installed.("SHERPA_VOICES")
 
-        vendor ->
-          vendor
-      end)
+if piper_voices != nil or sherpa_voices != nil do
+  lab = Application.get_env(:voice_assistant, :lab, [])
+  vendors = Keyword.get(lab, :vendors, %{})
 
-    config :voice_assistant, :lab, Keyword.put(lab, :vendors, Map.put(vendors, :tts, tts))
+  tts =
+    Enum.map(Map.get(vendors, :tts, []), fn
+      %{provider: VoiceAssistant.Speech.TTS.Piper} = vendor when piper_voices != nil ->
+        %{vendor | models: piper_voices, voices: piper_voices}
+
+      %{provider: VoiceAssistant.Speech.TTS.Sherpa} = vendor when sherpa_voices != nil ->
+        %{vendor | models: sherpa_voices, voices: sherpa_voices}
+
+      vendor ->
+        vendor
+    end)
+
+  config :voice_assistant, :lab, Keyword.put(lab, :vendors, Map.put(vendors, :tts, tts))
 end
 
 # Elia's address and its token (ELIA-5, ELIA-8): the token is environment and

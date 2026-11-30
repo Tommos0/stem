@@ -334,6 +334,10 @@ defmodule VoiceAssistant.Call do
     # monitor closes it there (REC-12).
     Recording.close(state.rec)
 
+    # SHERPA-11: a model-based detector's state for this call is dropped with
+    # the call, rather than left for the service to time out.
+    VAD.close(state.vad)
+
     :ok
   end
 
@@ -347,19 +351,24 @@ defmodule VoiceAssistant.Call do
     case event do
       :speech_start ->
         state
-        |> log("detector", "speech", "start, level #{CallLog.level(vad.level)}", %{
+        |> log("detector", "speech", "start, level #{CallLog.level(VAD.level(vad))}", %{
           event: "start",
-          level: vad.level
+          level: VAD.level(vad)
         })
         |> speech_start(frame)
 
       :speech_end ->
         state
-        |> log("detector", "speech", "end, level #{CallLog.level(vad.level)}", %{
+        |> log("detector", "speech", "end, level #{CallLog.level(VAD.level(vad))}", %{
           event: "end",
-          level: vad.level
+          level: VAD.level(vad)
         })
         |> speech_end()
+
+      {:error, message} ->
+        state
+        |> log("detector", "error", message, %{event: "error"})
+        |> collect(frame)
 
       :none ->
         collect(state, frame)
@@ -374,7 +383,7 @@ defmodule VoiceAssistant.Call do
     if VAD.speaking?(state.vad) do
       state |> Map.put(:buffer, [frame | state.buffer]) |> push(frame)
     else
-      Map.put(state, :pending, hold(state.pending, {frame, state.vad.level}, state))
+      Map.put(state, :pending, hold(state.pending, {frame, VAD.level(state.vad)}, state))
     end
   end
 
@@ -388,7 +397,7 @@ defmodule VoiceAssistant.Call do
   defp hold(pending, entry, state) do
     limit = div(state.sample_rate * 2 * state.pre_roll_ms, 1000)
     cap = div(state.sample_rate * 2 * state.hold_ms, 1000)
-    end_threshold = state.vad.end_threshold
+    end_threshold = VAD.end_threshold(state.vad)
 
     [entry | pending]
     |> Enum.reduce_while({[], 0}, fn {frame, level} = entry, {kept, bytes} ->
@@ -609,7 +618,7 @@ defmodule VoiceAssistant.Call do
   defp interrupt(state, reason) do
     state =
       log(state, "detector", "barge_in", "spoken over while #{state.state}", %{
-        level: state.vad.level,
+        level: VAD.level(state.vad),
         from: to_string(state.state)
       })
 
@@ -904,7 +913,7 @@ defmodule VoiceAssistant.Call do
     window = %{
       frames: window.frames + 1,
       ms: window.ms + div(byte_size(frame) * 1000, 2 * state.sample_rate),
-      peak: max(window.peak, state.vad.level),
+      peak: max(window.peak, VAD.level(state.vad)),
       at: window.at || now()
     }
 

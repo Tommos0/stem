@@ -65,6 +65,10 @@ middle of a sentence: a clause break is not the end of a turn.
   did not call silence: the newest `:pre_roll_ms` of it is kept whatever its
   level, and in front of it every frame above `:end_threshold`, up to `:hold_ms`
   of audio in all.
+- **TURN-13** The voice-activity detector a call runs is configuration — the
+  level-based detector on the inbound frames, or a model-based one that scores
+  them (`specs/sherpa.md`, SHERPA-9) — and the level-based one is what a call
+  runs when none is named.
 
 ## Terms
 
@@ -106,6 +110,9 @@ middle of a sentence: a clause break is not the end of a turn.
 - `:min_utterance_ms` — 240 (TURN-11), the shortest run of speech worth a
   request to a provider
 - `:idle_timeout_ms` — TURN-9
+- `:provider` — the detector a call runs (TURN-13): `VoiceAssistant.VAD.Energy`
+  by default, or `VoiceAssistant.VAD.Silero`, whose own defaults lie under the
+  shared windows above (`specs/sherpa.md`, SHERPA-10)
 
 ## Out of scope
 
