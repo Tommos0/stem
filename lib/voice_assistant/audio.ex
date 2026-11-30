@@ -94,6 +94,167 @@ defmodule VoiceAssistant.Audio do
     end
   end
 
+  @type t :: map()
+
+  @doc """
+  A resampler for audio that arrives in stretches instead of as one clip
+  (`specs/providers.md`, PROV-12).
+
+  `push/2` takes the PCM of a vendor's own rate as the vendor writes it and
+  answers with as much of the transport's rate as the filter can settle from
+  what has arrived; `finish/1` answers with the rest, once the answer is over.
+  The bytes are the ones `to_transport/2` gives for the same clip read at once —
+  the same filter, the same arithmetic, in the same order — and they do not
+  depend on where the stretches fall, which is what lets a clause be spoken
+  while the vendor is still writing it.
+  """
+  @spec resampler(pos_integer()) :: t()
+  def resampler(@transport_rate) do
+    # The transport's own rate needs no filter: it passes through.
+    %{
+      up: 1,
+      down: 1,
+      phases: {[{0, 1.0}]},
+      half: 0,
+      k: 0,
+      count: 0,
+      first: 0,
+      buffer: <<>>,
+      held: <<>>
+    }
+  end
+
+  def resampler(from_rate) when is_integer(from_rate) and from_rate > 0 do
+    divisor = Integer.gcd(from_rate, @transport_rate)
+    down = div(@transport_rate, divisor)
+    half = max(4, round(from_rate * 0.00035))
+
+    %{
+      up: div(from_rate, divisor),
+      down: down,
+      phases: phases(from_rate, down),
+      half: half,
+      # The output sample the next `push/2` settles, and how many input samples
+      # have arrived. Output sample `k` sits at input position `k * up / down`
+      # and is settled once the window around it — `half` samples either side —
+      # is inside what has arrived.
+      k: 0,
+      count: 0,
+      # The buffer holds the input samples still readable, and its first sample
+      # is input sample `first`; ahead of them are `half` samples of silence,
+      # which is what a filter beside the start of a clip reads.
+      first: -half,
+      buffer: silence(half),
+      # A byte that had no second byte yet, from the stretch before this one.
+      held: <<>>
+    }
+  end
+
+  @doc """
+  A stretch of the vendor's answer, answered with as much of the transport's
+  rate as it settles (PROV-12).
+  """
+  @spec push(t(), binary()) :: {t(), binary()}
+  def push(resampler, pcm) when is_binary(pcm) do
+    # A sample is two bytes and a stretch can end between them: a byte with no
+    # second byte yet is held for the next stretch.
+    bytes = resampler.held <> pcm
+    whole = div(byte_size(bytes), 2) * 2
+    <<samples::binary-size(whole), held::binary>> = bytes
+
+    resampler = %{
+      resampler
+      | buffer: resampler.buffer <> samples,
+        held: held,
+        count: resampler.count + div(whole, 2)
+    }
+
+    settle(resampler, false)
+  end
+
+  @doc """
+  The end of the vendor's answer: the rest of the transport's rate, once the
+  filter has read past the end of the clip — silence, which is what surrounds a
+  clip that is filtered (PROV-12).
+  """
+  @spec finish(t()) :: binary()
+  def finish(resampler) do
+    resampler = %{resampler | buffer: resampler.buffer <> silence(resampler.half)}
+    {_resampler, out} = settle(resampler, true)
+    out
+  end
+
+  # Every output sample the filter can answer from what has arrived, up to the
+  # number of them the whole clip would give. `ended?` says the answer is over:
+  # then the window only needs its early half, because what follows the clip is
+  # the silence `finish/1` appended.
+  defp settle(resampler, ended?) do
+    emit(resampler, div(resampler.count * resampler.down, resampler.up), ended?, [])
+  end
+
+  defp emit(resampler, limit, ended?, out) do
+    at = div(resampler.k * resampler.up, resampler.down)
+
+    cond do
+      resampler.k >= limit ->
+        {discard(resampler), out |> Enum.reverse() |> IO.iodata_to_binary()}
+
+      not ended? and at + resampler.half > resampler.count - 1 ->
+        {discard(resampler), out |> Enum.reverse() |> IO.iodata_to_binary()}
+
+      true ->
+        sample = value(resampler)
+
+        emit(
+          %{resampler | k: resampler.k + 1},
+          limit,
+          ended?,
+          [<<sample::signed-little-16>> | out]
+        )
+    end
+  end
+
+  # One output sample: the filter's weights for the fractional position it falls
+  # on, read over the input samples around it — the sum `to_transport/2` takes
+  # for the same sample, in the same order, so the two agree byte for byte.
+  defp value(resampler) do
+    position = resampler.k * resampler.up
+    weights = elem(resampler.phases, rem(position, resampler.down))
+    window = window(resampler, div(position, resampler.down))
+
+    Enum.reduce(weights, 0.0, fn {tap, weight}, sum ->
+      sum + read(window, resampler.half - tap) * weight
+    end)
+    |> clamp()
+  end
+
+  # The samples one output sample reads: `half` of them either side of it.
+  defp window(resampler, at) do
+    from = at - resampler.half
+    binary_part(resampler.buffer, (from - resampler.first) * 2, (2 * resampler.half + 1) * 2)
+  end
+
+  defp read(window, index) do
+    <<sample::signed-little-16>> = binary_part(window, index * 2, 2)
+    sample * 1.0
+  end
+
+  # The samples no output sample will read again are dropped, so that the buffer
+  # of a long clause does not grow with it.
+  defp discard(resampler) do
+    keep = max(resampler.first, div(resampler.k * resampler.up, resampler.down) - resampler.half)
+    dropped = keep - resampler.first
+
+    if dropped == 0 do
+      resampler
+    else
+      kept = binary_part(resampler.buffer, dropped * 2, byte_size(resampler.buffer) - dropped * 2)
+      %{resampler | first: keep, buffer: kept}
+    end
+  end
+
+  defp silence(samples), do: :binary.copy(<<0, 0>>, samples)
+
   # One set of filter weights per fractional position an output sample can fall
   # on, each normalized so that it passes a level through untouched. The cutoff
   # is just inside the new Nyquist — 8 kHz at the transport's rate — because

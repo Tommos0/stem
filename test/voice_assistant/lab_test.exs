@@ -60,8 +60,9 @@ defmodule VoiceAssistant.LabTest do
       :tts,
       FakeTTS.defaults() ++
         [
-          reply: fn _text, settings ->
-            send(test, {:asked, :tts, settings}) && {:ok, TestAudio.tone(100)}
+          reply: fn _text, settings, sink ->
+            send(test, {:asked, :tts, settings}) &&
+              FakeTTS.speak(TestAudio.tone(100), settings, sink)
           end
         ]
     )

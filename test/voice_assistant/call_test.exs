@@ -711,7 +711,7 @@ defmodule VoiceAssistant.CallTest do
   test "a synthesis that failed leaves the call listening (PIPE-7)" do
     # A voice that cannot speak the clause: the failure reaches the call, the
     # utterance is over, and there is no voice left to say so with.
-    {id, _pid} = start_call(tts: [reply: fn _text, _settings -> {:error, :boom} end])
+    {id, _pid} = start_call(tts: [reply: fn _text, _settings, _sink -> {:error, :boom} end])
 
     TestAudio.feed(id, TestAudio.tone(60))
     TestAudio.feed(id, TestAudio.silence(120))

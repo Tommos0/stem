@@ -21,8 +21,10 @@ defmodule VoiceAssistant.Speech.TTS do
       (PROV-9, PIPE-7); never a crash.
 
   A provider supplies two things: `open/3`, which is the stage's settings and
-  its key (PROV-7), and `synthesize/2`, one clause of text turned into the audio
-  for it. The queue, the ordering, the framing and the cancellation are
+  its key (PROV-7), and `synthesize/3`, one clause of text turned into the audio
+  for it — handed over as the vendor writes it, so the stage can speak the
+  clause before the vendor has finished it (`specs/providers.md`, PROV-12). The
+  queue, the ordering, the framing and the cancellation are
   `VoiceAssistant.Speech.TTS.Stream`, so every provider shares them.
   """
 
@@ -43,12 +45,17 @@ defmodule VoiceAssistant.Speech.TTS do
               {:ok, Stream.t()} | {:error, String.t()}
 
   @doc """
-  One clause of text, as the audio for it: PCM16 mono at the transport's rate,
-  and an error term rather than a raise when it cannot be spoken (PROV-5,
-  PROV-9).
+  One clause of text: the provider hands `sink` the PCM16 mono at the
+  transport's rate as its vendor writes it — each stretch of it as it arrives,
+  and not the whole clause at the end (PROV-12) — answers `{:ok, :spoken}` once
+  the whole of it has been handed over, and an error term rather than a raise
+  when it cannot be spoken (PROV-5, PROV-9).
+
+  Where a vendor answers at a rate other than the transport's, the provider is
+  the one that brings it to the transport's rate (XPORT-3).
   """
-  @callback synthesize(text :: String.t(), settings :: keyword()) ::
-              {:ok, binary()} | {:error, term()}
+  @callback synthesize(text :: String.t(), settings :: keyword(), sink :: (binary() -> any())) ::
+              {:ok, :spoken} | {:error, term()}
 
   @doc """
   Opens `provider`'s stage for one reply, sending `{tag, event}` to `owner`

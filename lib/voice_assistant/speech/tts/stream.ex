@@ -1,13 +1,15 @@
 defmodule VoiceAssistant.Speech.TTS.Stream do
   @moduledoc """
-  The stage synthesis is (PROV-2, PROV-5, PROV-9).
+  The stage synthesis is (PROV-2, PROV-5, PROV-9, PROV-12).
 
   Text arrives clause by clause as the pipeline cuts it, and each clause is one
   request to the vendor: `say/2` queues a clause, and the stream asks for them
   one at a time and in the order they were given, so a clause is never spoken
   out of turn and two requests are never in flight at once. What the vendor
-  answered is then emitted in frames of `:chunk_ms` — the framing the socket
-  writes (XPORT-2, XPORT-3) — and `{:spoken, text}` ends the clause.
+  answers is framed as it writes it — frames of `:chunk_ms`, the framing the
+  socket writes (XPORT-2, XPORT-3) — so a clause leaves the stage as its audio
+  arrives and not once the vendor has finished it (PROV-12), and
+  `{:spoken, text}` ends the clause.
 
   Every way a vendor can go wrong is an event and not an exception: a request
   that fails, a payload that is not audio, a provider that raises and a request
@@ -60,9 +62,11 @@ defmodule VoiceAssistant.Speech.TTS.Stream do
       queue: :queue.new(),
       # The one request in flight, if there is one.
       request: nil,
-      # The clause being spoken, and the audio of it still to emit.
+      # The clause being spoken, the audio of it not yet framed, and whether the
+      # vendor has written all of it.
       text: nil,
       audio: <<>>,
+      finished?: false,
       closed?: false
     }
 
@@ -85,12 +89,23 @@ defmodule VoiceAssistant.Speech.TTS.Stream do
 
   def handle_cast(:stop, state), do: {:stop, :normal, abandon(state)}
 
+  # A stretch of the clause being spoken, as the vendor writes it (PROV-12): it
+  # joins the audio not yet framed, and the frames it completes leave one at a
+  # time.
   @impl true
+  def handle_info({:tts_audio, ref, pcm}, %{request: %{ref: ref}, text: text} = state)
+      when is_binary(text) and is_binary(pcm) do
+    {:noreply, %{state | audio: state.audio <> pcm} |> chunk()}
+  end
+
+  # A stretch of a clause the stage abandoned: there is nothing to speak it in.
+  def handle_info({:tts_audio, _ref, _pcm}, state), do: {:noreply, state}
+
   def handle_info({:reply, ref, result}, %{request: %{ref: ref}} = state) do
-    state = clear_request(state)
+    state = drop_request(state)
 
     case result do
-      {:ok, pcm} when is_binary(pcm) -> next(spoken(state, pcm))
+      {:ok, :spoken} -> next(finish(state))
       {:ok, other} -> next(failed(state, {:unexpected, other}))
       {:error, reason} -> next(failed(state, reason))
     end
@@ -98,7 +113,7 @@ defmodule VoiceAssistant.Speech.TTS.Stream do
 
   def handle_info({:timeout, ref}, %{request: %{ref: ref} = request} = state) do
     Logger.warning("text to speech: the request for #{inspect(request.text)} did not answer")
-    next(failed(clear_request(state), :timeout))
+    next(failed(drop_request(state), :timeout))
   end
 
   # One frame of the clause being spoken, and the next one behind it: the audio
@@ -113,12 +128,16 @@ defmodule VoiceAssistant.Speech.TTS.Stream do
         send(state.owner, {state.tag, {:audio, frame}})
         {:noreply, %{state | audio: rest} |> chunk()}
 
-      # The last frame is whatever is left of the clause, however short, and the
-      # clause is spoken.
-      audio ->
-        if audio != <<>>, do: send(state.owner, {state.tag, {:audio, audio}})
-        send(state.owner, {state.tag, {:spoken, text}})
-        next(%{state | text: nil, audio: <<>>})
+      # The vendor has written all of this clause, so what is left over is its
+      # last frame, however short (XPORT-2), and the clause is spoken once it
+      # has gone.
+      _short when state.finished? ->
+        next(spoken(state))
+
+      # Not a frame yet, and the clause is still being written: it waits for the
+      # rest of it (PROV-12).
+      _short ->
+        {:noreply, state}
     end
   end
 
@@ -149,8 +168,16 @@ defmodule VoiceAssistant.Speech.TTS.Stream do
     settings = state.settings
     owner = self()
 
+    # What the vendor writes goes to the stage as it arrives (PROV-12), from the
+    # process that is reading the vendor's answer — so the audio of a clause is
+    # ordered before the result that ends it, and stopping the stage stops that
+    # reading.
+    sink = fn pcm -> send(owner, {:tts_audio, ref, pcm}) end
+
     {:ok, pid} =
-      Task.start(fn -> send(owner, {:reply, ref, synthesize(provider, text, settings)}) end)
+      Task.start(fn ->
+        send(owner, {:reply, ref, synthesize(provider, text, settings, sink)})
+      end)
 
     timeout = Keyword.get(settings, :timeout_ms, 10_000)
 
@@ -161,13 +188,13 @@ defmodule VoiceAssistant.Speech.TTS.Stream do
       timer: Process.send_after(self(), {:timeout, ref}, timeout)
     }
 
-    {:noreply, %{state | request: request, text: text}}
+    {:noreply, %{state | request: request, text: text, finished?: false}}
   end
 
   # A provider that raises is a stage that failed, not a call that crashed
   # (PROV-9).
-  defp synthesize(provider, text, settings) do
-    provider.synthesize(text, settings)
+  defp synthesize(provider, text, settings, sink) do
+    provider.synthesize(text, settings, sink)
   rescue
     error -> {:error, Exception.message(error)}
   catch
@@ -176,21 +203,27 @@ defmodule VoiceAssistant.Speech.TTS.Stream do
 
   ## what the vendor answered
 
-  # The clause is spoken: its audio is emitted in frames, and the last of them
-  # is followed by `{:spoken, text}`. A clause the vendor answered with no audio
-  # at all is spoken too, and there is simply nothing to hear.
-  defp spoken(state, <<>>) do
-    send(state.owner, {state.tag, {:spoken, state.text}})
-    %{state | text: nil}
-  end
+  # The vendor's answer for the clause is over: what is still unframed is the
+  # last frame of it, however short, and the frames before it leave first. The
+  # frame ticks the stage had already queued carry it out, so the last frame is
+  # a frame and not the whole of what had arrived (XPORT-2).
+  defp finish(%{text: nil} = state), do: state
+  defp finish(state), do: %{state | finished?: true} |> chunk()
 
-  defp spoken(state, pcm), do: %{state | audio: pcm} |> chunk()
+  # The clause is spoken: what is left of its audio has been emitted, and
+  # `{:spoken, text}` ends it. A clause whose vendor answered with no audio at
+  # all is spoken too, and there is simply nothing to hear.
+  defp spoken(state) do
+    if state.audio != <<>>, do: send(state.owner, {state.tag, {:audio, state.audio}})
+    send(state.owner, {state.tag, {:spoken, state.text}})
+    %{state | text: nil, audio: <<>>, finished?: false}
+  end
 
   # A clause that could not be spoken is an event, and the stage carries on:
   # whether the utterance ends is the pipeline's decision (PIPE-7, PROV-9).
   defp failed(state, reason) do
     send(state.owner, {state.tag, {:error, {:tts, reason}}})
-    %{state | text: nil, audio: <<>>}
+    %{state | text: nil, audio: <<>>, finished?: false}
   end
 
   defp chunk(state) do
@@ -198,18 +231,24 @@ defmodule VoiceAssistant.Speech.TTS.Stream do
     state
   end
 
-  defp abandon(%{request: nil} = state) do
-    %{state | queue: :queue.new(), text: nil, audio: <<>>}
+  defp abandon(state) do
+    state = drop_request(state)
+    %{state | queue: :queue.new(), audio: <<>>, finished?: false}
   end
 
-  defp abandon(%{request: request} = state) do
-    Process.cancel_timer(request.timer)
-    if Process.alive?(request.pid), do: Process.exit(request.pid, :kill)
-    abandon(%{state | request: nil})
-  end
+  # The request in flight is dropped: the task reading the vendor's answer is
+  # killed rather than left to read it — a killed reader closes the connection
+  # it was reading (PIPE-6) — and the stage goes on with the next clause.
+  defp drop_request(%{request: nil} = state), do: state
 
-  defp clear_request(%{request: request} = state) do
+  defp drop_request(%{request: request} = state) do
     Process.cancel_timer(request.timer)
+
+    if Process.alive?(request.pid) do
+      Process.unlink(request.pid)
+      Process.exit(request.pid, :kill)
+    end
+
     %{state | request: nil}
   end
 

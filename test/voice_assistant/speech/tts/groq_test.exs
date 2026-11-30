@@ -1,7 +1,7 @@
 defmodule VoiceAssistant.Speech.TTS.GroqTest do
   # Groq's speech endpoint against an in-process `Plug` (PROV-8, HARNESS-6): the
-  # request the provider builds and the audio it parses out of the answer, with
-  # no network and no key.
+  # request the provider builds and the audio it hands the stage out of the
+  # answer, with no network and no key.
   use ExUnit.Case, async: true
 
   alias VoiceAssistant.Audio
@@ -13,7 +13,7 @@ defmodule VoiceAssistant.Speech.TTS.GroqTest do
   test "the request carries the model, the voice, the clause and the key (PROV-8)" do
     plug = plug(200, "audio/wav", wav(tone(50, 24_000, 1_000), 24_000))
 
-    assert {:ok, _pcm} = Groq.synthesize("a clause of the reply", settings(plug))
+    assert {{:ok, :spoken}, _spoken} = synth("a clause of the reply", settings(plug))
 
     assert_receive {:request, method, path, headers, body}
     assert method == "POST"
@@ -36,7 +36,7 @@ defmodule VoiceAssistant.Speech.TTS.GroqTest do
     clip = tone(1_000, 24_000, 1_000)
     plug = plug(200, "audio/wav", wav(clip, 24_000))
 
-    assert {:ok, pcm} = Groq.synthesize("a clause", settings(plug))
+    assert {{:ok, :spoken}, {pcm, _parts}} = synth("a clause", settings(plug))
 
     # One second in is one second out, at the transport's 16 kHz (XPORT-3) and
     # not at the vendor's 24 kHz, and the tone is where it was.
@@ -45,12 +45,34 @@ defmodule VoiceAssistant.Speech.TTS.GroqTest do
     assert_in_delta crossings(pcm), 2_000, 4
   end
 
+  test "a chunked answer is handed over as it is read, and comes to the same bytes (PROV-12)" do
+    # The vendor writes its answer as it goes, cut in the middle of its own
+    # header and in the middle of its audio. `Req.Plug` hands those pieces to the
+    # reader one at a time — though only once the plug has returned — so what
+    # this shows is that each piece is parsed as it comes: the audio in more than
+    # one stretch, and the same bytes as that same answer read at once.
+    clip = tone(1_000, 24_000, 1_000)
+    body = wav(clip, 24_000)
+    {at, 4} = :binary.match(body, "data")
+    middle = at + 8 + div(byte_size(clip), 2)
+    <<first::binary-size(20), second::binary-size(middle - 20), third::binary>> = body
+
+    plug = chunked_plug(200, "audio/wav", [first, second, third])
+    assert {{:ok, :spoken}, {chunked, parts}} = synth("a clause", settings(plug))
+    assert length(parts) > 1
+
+    assert {{:ok, :spoken}, {whole, _parts}} =
+             synth("a clause", settings(plug(200, "audio/wav", body)))
+
+    assert chunked == whole
+  end
+
   test "the rate comes from the answer's own header, not from a number assumed here (PROV-5)" do
     # A second of 48 kHz audio: taken as 24 kHz it would come back as two
     # seconds of it.
     plug = plug(200, "audio/wav", wav(tone(1_000, 48_000, 1_000), 48_000))
 
-    assert {:ok, pcm} = Groq.synthesize("a clause", settings(plug))
+    assert {{:ok, :spoken}, {pcm, _parts}} = synth("a clause", settings(plug))
     assert byte_size(pcm) == 32_000
   end
 
@@ -58,7 +80,7 @@ defmodule VoiceAssistant.Speech.TTS.GroqTest do
     # No RIFF magic: the bytes are the vendor's own, at the vendor's own rate.
     plug = plug(200, "audio/wav", tone(1_000, 24_000, 1_000))
 
-    assert {:ok, pcm} = Groq.synthesize("a clause", settings(plug))
+    assert {{:ok, :spoken}, {pcm, _parts}} = synth("a clause", settings(plug))
     assert byte_size(pcm) == 32_000
   end
 
@@ -78,20 +100,20 @@ defmodule VoiceAssistant.Speech.TTS.GroqTest do
   test "an HTTP error is an error, not audio (PROV-9)" do
     plug = plug(429, "application/json", ~s({"error":{"message":"rate limited"}}))
 
-    assert Groq.synthesize("a clause", settings(plug)) == {:error, {:status, 429}}
+    assert {{:error, {:status, 429}}, _spoken} = synth("a clause", settings(plug))
   end
 
   test "an answer that is not audio at all is an error (PROV-9)" do
     plug = plug(200, "application/json", ~s({"error":"boom"}))
 
-    assert {:error, {:content_type, type}} = Groq.synthesize("a clause", settings(plug))
+    assert {{:error, {:content_type, type}}, _spoken} = synth("a clause", settings(plug))
     assert type =~ "application/json"
   end
 
   test "a WAV that is not PCM16 mono is an error and never a crash (PROV-9)" do
     plug = plug(200, "audio/wav", wav(tone(50, 24_000, 1_000), 24_000, channels: 2))
 
-    assert Groq.synthesize("a clause", settings(plug)) == {:error, {:wav, :not_pcm16_mono}}
+    assert {{:error, {:wav, :not_pcm16_mono}}, _spoken} = synth("a clause", settings(plug))
   end
 
   defp settings(plug) do
@@ -102,6 +124,25 @@ defmodule VoiceAssistant.Speech.TTS.GroqTest do
       voice: "autumn",
       plug: plug
     ]
+  end
+
+  # What the provider answered, and what it handed the stage's sink: the audio
+  # joined, and the stretches it handed it over in (PROV-12). The sink is the
+  # test's own process, so what it was handed is read out of its mailbox once
+  # the request is over.
+  defp synth(text, settings) do
+    sink = fn pcm -> send(self(), {:handed_over, pcm}) end
+    {Groq.synthesize(text, settings, sink), handed_over()}
+  end
+
+  defp handed_over(parts \\ []) do
+    receive do
+      {:handed_over, pcm} -> handed_over([pcm | parts])
+    after
+      0 ->
+        parts = Enum.reverse(parts)
+        {IO.iodata_to_binary(parts), parts}
+    end
   end
 
   # The plug the request runs through: it hands the test what the provider
@@ -117,6 +158,25 @@ defmodule VoiceAssistant.Speech.TTS.GroqTest do
       conn
       |> Plug.Conn.put_resp_content_type(content_type)
       |> Plug.Conn.send_resp(status, body)
+    end
+  end
+
+  # And the plug of a vendor that writes its answer as it goes: the body in the
+  # pieces it was given, so the reader is handed one at a time.
+  defp chunked_plug(status, content_type, pieces) do
+    test = self()
+
+    fn conn ->
+      {:ok, request_body, conn} = Plug.Conn.read_body(conn)
+      send(test, {:request, conn.method, conn.request_path, conn.req_headers, request_body})
+
+      conn = Plug.Conn.put_resp_content_type(conn, content_type)
+      conn = Plug.Conn.send_chunked(conn, status)
+
+      Enum.reduce(pieces, conn, fn piece, conn ->
+        {:ok, conn} = Plug.Conn.chunk(conn, piece)
+        conn
+      end)
     end
   end
 

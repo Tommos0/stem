@@ -86,6 +86,11 @@ streaming however it is documented.
 
 - Synthesize per clause, not per reply (`PIPE-4`). The first clause out is the
   whole of `LAT-1`.
+- Read the vendor's answer as it is written, not once it is complete
+  (`PROV-12`): a provider hands the stage each stretch of the clause's audio
+  through the sink it is given as the bytes arrive, and the stage frames them
+  there. The provider, not the stage, brings the vendor's rate to the
+  transport's.
 - Chunk on sentence ends, then split long sentences at commas. Never split a
   number, a URL or a code word — a paused "one hundred" and "fifty" is worse
   than a long clause.

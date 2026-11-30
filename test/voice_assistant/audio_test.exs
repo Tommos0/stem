@@ -55,6 +55,42 @@ defmodule VoiceAssistant.AudioTest do
     assert byte_size(Audio.to_transport(clip, 48_000)) == 32_000
   end
 
+  # A vendor writes the audio of a clause as it goes, so it arrives in stretches
+  # of whatever size its writer happened to flush (PROV-12). The stretches are
+  # the same bytes as the clip resampled at once, and where they fall does not
+  # change a byte of them.
+  test "resampling a clip as it arrives gives that clip's own resample (PROV-12)" do
+    for {rate, ms} <- [{24_000, 1_000}, {48_000, 250}, {22_050, 400}] do
+      clip = tone(ms, rate, 1_000)
+      whole = Audio.to_transport(clip, rate)
+
+      for size <- [1, 2, 3, 7, 20, 1_024, 10_000, byte_size(clip)] do
+        assert stream(clip, rate, size) == whole,
+               "#{rate} Hz fed #{size} bytes at a time"
+      end
+    end
+  end
+
+  test "a clip at the transport's rate streams through unchanged (PROV-12)" do
+    clip = tone(20, 16_000, 1_000)
+
+    assert stream(clip, 16_000, 7) == clip
+  end
+
+  # The clip fed to the streaming resampler in stretches, and read back out: the
+  # audio of every `push/2` and then what `finish/1` has left over.
+  defp stream(clip, rate, size) do
+    clip
+    |> :binary.bin_to_list()
+    |> Enum.chunk_every(size)
+    |> Enum.map(&:binary.list_to_bin/1)
+    |> Enum.reduce({<<>>, Audio.resampler(rate)}, fn part, {pcm, resampler} ->
+      {resampler, pushed} = Audio.push(resampler, part)
+      {pcm <> pushed, resampler}
+    end)
+    |> then(fn {pcm, resampler} -> pcm <> Audio.finish(resampler) end)
+  end
+
   # A tone at whatever rate a vendor answered at, at whole scale.
   defp tone(ms, rate, freq) do
     count = div(rate * ms, 1000)

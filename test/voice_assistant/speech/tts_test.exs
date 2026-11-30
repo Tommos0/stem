@@ -1,6 +1,7 @@
 defmodule VoiceAssistant.Speech.TTSTest do
   # The synthesis stage the pipeline drives (PROV-2, PROV-5): clauses in, audio
-  # out, in the order they were given, and cancellable at any moment.
+  # out, in the order they were given, as the vendor writes it, and cancellable
+  # at any moment.
   use ExUnit.Case, async: true
 
   alias VoiceAssistant.Audio
@@ -26,11 +27,51 @@ defmodule VoiceAssistant.Speech.TTSTest do
     assert_receive {^tag, {:spoken, "a clause of the reply"}}, 500
   end
 
+  test "audio handed over in parts is framed as the parts arrive (PROV-12)", %{tag: tag} do
+    parent = self()
+
+    # A vendor that writes a clause as it goes: the first half is handed over,
+    # and the second only once the test lets it.
+    reply = fn _text, _settings, sink ->
+      sink.(TestAudio.tone(100))
+      send(parent, {:handed_over, :first, self()})
+
+      receive do
+        :the_rest -> :ok
+      end
+
+      sink.(TestAudio.tone(100))
+      {:ok, :spoken}
+    end
+
+    stream = open(tag, settings(reply: reply))
+    TTS.say(stream, "a clause in parts")
+
+    # The first half's frames are out while the vendor still has the clause in
+    # hand, as frames of the transport's own length (XPORT-2): the stage speaks
+    # what has arrived instead of waiting for the whole of it (PROV-12).
+    assert_receive {:handed_over, :first, task}, 500
+
+    # The frames of the first half, as the transport cuts them (XPORT-2).
+    assert frames_within(tag, 200) == Audio.frames(TestAudio.tone(100), 16_000, 20)
+
+    refute_receive {^tag, {:spoken, _text}}, 50
+
+    send(task, :the_rest)
+
+    # And the second half once the vendor writes it, the clause ending after the
+    # last frame of it.
+    assert events(tag, 1) ==
+             Enum.map(Audio.frames(TestAudio.tone(100), 16_000, 20), &{:audio, &1}) ++
+               [{:spoken, "a clause in parts"}]
+  end
+
   test "two clauses are spoken in the order they were given (PROV-2, PROV-5)", %{tag: tag} do
     # Each clause answers with its own length of audio, so whose frames are
     # whose is visible in the order they arrive.
-    reply = fn text, _ ->
-      {:ok, if(text == "the first clause", do: TestAudio.tone(60), else: TestAudio.tone(20))}
+    reply = fn text, settings, sink ->
+      audio = if text == "the first clause", do: TestAudio.tone(60), else: TestAudio.tone(20)
+      FakeTTS.speak(audio, settings, sink)
     end
 
     stream = open(tag, settings(reply: reply))
@@ -72,9 +113,9 @@ defmodule VoiceAssistant.Speech.TTSTest do
   test "a stopped stage abandons the clause in flight (PROV-2, PROV-5)", %{tag: tag} do
     parent = self()
 
-    reply = fn _text, _settings ->
+    reply = fn _text, _settings, _sink ->
       send(parent, {:synthesizing, self()})
-      receive do: (:never -> {:ok, TestAudio.tone(100)})
+      receive do: (:never -> {:ok, :spoken})
     end
 
     stream = open(tag, settings(reply: reply))
@@ -93,8 +134,10 @@ defmodule VoiceAssistant.Speech.TTSTest do
 
   test "a clause the provider cannot speak is an event, and the stage carries on (PROV-9)",
        %{tag: tag} do
-    reply = fn text, _ ->
-      if text == "the one that fails", do: {:error, :boom}, else: {:ok, TestAudio.tone(20)}
+    reply = fn text, settings, sink ->
+      if text == "the one that fails",
+        do: {:error, :boom},
+        else: FakeTTS.speak(TestAudio.tone(20), settings, sink)
     end
 
     stream = open(tag, settings(reply: reply))
@@ -108,8 +151,11 @@ defmodule VoiceAssistant.Speech.TTSTest do
 
   test "a provider that never answers times out, and the stage carries on (PROV-9)", %{tag: tag} do
     reply = fn
-      "the one after it", _ -> {:ok, TestAudio.tone(20)}
-      _text, _settings -> receive do: (:never -> {:ok, TestAudio.tone(20)})
+      "the one after it", settings, sink ->
+        FakeTTS.speak(TestAudio.tone(20), settings, sink)
+
+      _text, _settings, _sink ->
+        receive do: (:never -> {:ok, :spoken})
     end
 
     stream = open(tag, settings(reply: reply, timeout_ms: 50))
@@ -147,6 +193,17 @@ defmodule VoiceAssistant.Speech.TTSTest do
       {^tag, event} -> collect(tag, left, [event | events])
     after
       1_000 -> Enum.reverse(events)
+    end
+  end
+
+  # The frames that have arrived by now, collected within a window rather than
+  # until a clause ends: what a stage emitted while the vendor still had the
+  # clause in hand.
+  defp frames_within(tag, ms, frames \\ []) do
+    receive do
+      {^tag, {:audio, frame}} -> frames_within(tag, ms, [frame | frames])
+    after
+      ms -> Enum.reverse(frames)
     end
   end
 end

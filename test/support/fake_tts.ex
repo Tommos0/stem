@@ -1,9 +1,10 @@
 defmodule VoiceAssistant.FakeTTS do
   @moduledoc false
-  # A synthesis provider the tests drive (PROV-2, PROV-5, PROV-9). What it
-  # answers is its settings, so one module covers audio that arrives in pieces, a
-  # clause it fails to speak, one that raises and one that never answers — the
-  # failure modes a real provider has, without a network (HARNESS-5).
+  # A synthesis provider the tests drive (PROV-2, PROV-5, PROV-9, PROV-12). What
+  # it answers is its settings, so one module covers audio that arrives in
+  # pieces, a clause it fails to speak, one that raises and one that never
+  # answers — the failure modes a real provider has, without a network
+  # (HARNESS-5).
 
   @behaviour VoiceAssistant.Speech.TTS
 
@@ -35,13 +36,39 @@ defmodule VoiceAssistant.FakeTTS do
     end
   end
 
-  # `:reply` is `fun(text, settings)`; without one the clause is spoken as
-  # `:audio`, which is what makes a clause's own audio visible in a test.
+  # `:reply` is `fun(text, settings, sink)`; without one the clause is spoken as
+  # `:audio`, handed over in `:parts` stretches — one by default, so that a
+  # clause's own audio is visible in a test, and more than one is a vendor
+  # writing it as it goes (PROV-12).
   @impl true
-  def synthesize(text, settings) do
+  def synthesize(text, settings, sink) do
     case Keyword.get(settings, :reply) do
-      nil -> {:ok, Keyword.get(settings, :audio, TestAudio.tone(100))}
-      reply -> reply.(text, settings)
+      nil -> speak(Keyword.get(settings, :audio, TestAudio.tone(100)), settings, sink)
+      reply -> reply.(text, settings, sink)
+    end
+  end
+
+  @doc """
+  Speaks `pcm` through `sink` in `:parts` stretches, as a vendor writes it
+  (PROV-12).
+  """
+  def speak(pcm, settings, sink) do
+    size =
+      case Keyword.get(settings, :parts, 1) do
+        parts when is_integer(parts) and parts > 1 -> max(div(byte_size(pcm), parts), 2)
+        _one -> byte_size(pcm)
+      end
+
+    pcm |> chunks(size) |> Enum.each(sink)
+    {:ok, :spoken}
+  end
+
+  defp chunks(<<>>, _size), do: []
+
+  defp chunks(pcm, size) do
+    case pcm do
+      <<part::binary-size(size), rest::binary>> -> [part | chunks(rest, size)]
+      part -> [part]
     end
   end
 end
