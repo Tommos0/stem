@@ -15,7 +15,9 @@ defmodule VoiceAssistant.Speech.TTS.Groq do
   The answer is read as it arrives (PROV-12): each stretch the vendor writes is
   parsed for what it settles — the header, the WAV's own chunks, and then the
   audio — and the audio is resampled where it lands and handed to the stage's
-  sink there, so a clause is spoken while the vendor is still writing it.
+  sink there, so a clause is spoken while the vendor is still writing it. The
+  walk itself is `VoiceAssistant.Speech.TTS.WAV`, which the local voice of
+  `specs/piper.md` reads its answers with too (PIPER-4).
 
   `:plug` points the request at an in-process `Plug` instead of the network,
   which is how its request building and response parsing are tested with no key
@@ -24,17 +26,13 @@ defmodule VoiceAssistant.Speech.TTS.Groq do
 
   @behaviour VoiceAssistant.Speech.TTS
 
-  alias VoiceAssistant.Audio
   alias VoiceAssistant.Providers
   alias VoiceAssistant.Speech.TTS.Stream
+  alias VoiceAssistant.Speech.TTS.WAV
 
   # An answer that is not a WAV carries no rate of its own, and this vendor's
   # own rate is what its WAVs are at, so that is what raw bytes are taken to be.
   @raw_rate 24_000
-
-  # What a streaming encoder writes in a chunk header for a length it does not
-  # know yet: the audio is the rest of the answer.
-  @unknown_length 0xFFFFFFFF
 
   @impl true
   def defaults do
@@ -91,7 +89,7 @@ defmodule VoiceAssistant.Speech.TTS.Groq do
       {:ok, %{status: 200, headers: headers} = response} ->
         with :ok <- audio?(headers) do
           response
-          |> Req.Response.get_private(:reader, new_reader(sink))
+          |> Req.Response.get_private(:reader, WAV.new(sink, @raw_rate))
           |> finish()
         end
 
@@ -115,11 +113,13 @@ defmodule VoiceAssistant.Speech.TTS.Groq do
       if response.status != 200 or audio?(response.headers) != :ok do
         {:halt, {request, response}}
       else
-        reader = read(Req.Response.get_private(response, :reader, new_reader(sink)), chunk)
+        reader =
+          WAV.push(Req.Response.get_private(response, :reader, WAV.new(sink, @raw_rate)), chunk)
+
         response = Req.Response.put_private(response, :reader, reader)
 
         # A malformed answer is not worth reading to the end of (PROV-9).
-        if reader.error do
+        if WAV.error(reader) do
           {:halt, {request, response}}
         else
           {:cont, {request, response}}
@@ -128,201 +128,9 @@ defmodule VoiceAssistant.Speech.TTS.Groq do
     end
   end
 
-  defp new_reader(sink) do
-    %{
-      sink: sink,
-      # Where the walk is: the twelve-byte header, the WAV's chunks, the audio
-      # itself, or bytes that are all audio, or done.
-      phase: :magic,
-      # What has arrived and not been consumed: a header that is not whole yet,
-      # or the audio of the chunk being read.
-      buffer: <<>>,
-      # Bytes left of the audio of a chunk that declared a length.
-      remaining: :until_end,
-      # Whether that length was odd, and so carries a padding byte.
-      pad?: false,
-      resampler: nil,
-      # The first thing that was wrong with the answer, which is what the clause
-      # comes back as (PROV-9).
-      error: nil
-    }
-  end
-
-  defp read(%{error: error} = reader, _bytes) when not is_nil(error), do: reader
-
-  defp read(reader, bytes) do
-    reader = %{reader | buffer: reader.buffer <> bytes}
-
-    case reader.phase do
-      :magic -> magic(reader)
-      :chunks -> chunks(reader)
-      :audio -> audio(reader)
-      :raw -> feed(reader)
-      # The audio of the clause is over: the rest of the answer is not read.
-      :done -> %{reader | buffer: <<>>}
-    end
-  end
-
-  # The header that says the answer is a WAV, or says it is not: twelve bytes settle
-  # which (PROV-5).
-  defp magic(%{buffer: buffer} = reader) do
-    case buffer do
-      <<"RIFF", _size::little-32, "WAVE", rest::binary>> ->
-        chunks(%{reader | buffer: rest, phase: :chunks})
-
-      <<_::binary-size(12), _::binary>> ->
-        raw(reader)
-
-      _bytes ->
-        # Fewer than twelve bytes: it is not settled yet what the answer is.
-        reader
-    end
-  end
-
-  # Bytes that are not a WAV at all are raw PCM at this vendor's own rate.
-  defp raw(reader), do: feed(%{reader | phase: :raw, resampler: Audio.resampler(@raw_rate)})
-
-  # The chunks of the WAV: the format of its audio, its audio, and whatever else
-  # the encoder wrote, which is passed over.
-  # A chunk is read once its body is all here — a header is not consumed while
-  # it may still be the only part of the chunk that has arrived — except the
-  # audio, which may be as long as the answer and is read as it comes.
-  defp chunks(%{buffer: buffer} = reader) do
-    case buffer do
-      <<"fmt ", size::little-32, rest::binary>> when byte_size(rest) >= size ->
-        format(%{reader | buffer: rest}, size)
-
-      <<_id::binary-size(4), size::little-32, rest::binary>>
-      when byte_size(rest) >= size and size != @unknown_length ->
-        skip(%{reader | buffer: rest}, size)
-
-      <<"data", size::little-32, rest::binary>> ->
-        audio_chunk(%{reader | buffer: rest}, size)
-
-      _bytes ->
-        reader
-    end
-  end
-
-  # The rate, and the sample shape it is in. A chunk that is not PCM16 mono is
-  # the malformed answer it is, said as soon as the chunk is whole rather than
-  # at the end of the answer (PROV-9).
-  defp format(reader, size) when byte_size(reader.buffer) < size, do: reader
-
-  defp format(reader, size) do
-    <<body::binary-size(size), rest::binary>> = reader.buffer
-    fields = format_fields(body)
-    reader = %{reader | buffer: pad(rest, size)}
-
-    if fields.format in [nil, 1] and fields.channels in [nil, 1] and fields.bits in [nil, 16] do
-      # The rate is the vendor's own, and the audio inside a WAV is at it.
-      chunks(%{reader | resampler: Audio.resampler(fields.rate || @raw_rate)})
-    else
-      fail(reader, {:wav, :not_pcm16_mono})
-    end
-  end
-
-  # The `data` chunk: from its header on, the bytes are audio. Its declared
-  # length says where the audio ends, and `0xFFFFFFFF` is what a streaming
-  # encoder writes for a length it does not know yet — the rest of the answer.
-  defp audio_chunk(%{resampler: nil} = reader, _size) do
-    # A `data` chunk before the `fmt ` one names no rate to bring it to the
-    # transport's rate with.
-    fail(reader, {:wav, :no_rate})
-  end
-
-  defp audio_chunk(reader, 0), do: fail(reader, {:wav, :no_audio})
-
-  defp audio_chunk(reader, size) do
-    remaining = if size == @unknown_length, do: :until_end, else: size
-
-    audio(%{
-      reader
-      | phase: :audio,
-        remaining: remaining,
-        pad?: remaining != :until_end and rem(size, 2) == 1
-    })
-  end
-
-  # The audio itself, as it arrives: what has arrived of it is resampled and
-  # handed to the stage where it lands (PROV-12).
-  defp audio(%{remaining: :until_end} = reader), do: feed(reader)
-
-  defp audio(%{remaining: left} = reader) do
-    take = min(left, byte_size(reader.buffer))
-    <<bytes::binary-size(take), rest::binary>> = reader.buffer
-    reader = feed(%{reader | buffer: bytes, remaining: left - take})
-
-    if reader.remaining > 0 do
-      reader
-    else
-      # The first `data` chunk is the answer's audio and what follows it is not:
-      # the walk is over, with the padding byte an odd length carries.
-      %{reader | buffer: pad(rest, left), phase: :done}
-    end
-  end
-
-  # A chunk that is neither the format nor the audio: passed over.
-  defp skip(reader, size) when byte_size(reader.buffer) < size, do: reader
-
-  defp skip(reader, size) do
-    <<_body::binary-size(size), rest::binary>> = reader.buffer
-    chunks(%{reader | buffer: pad(rest, size)})
-  end
-
-  # What has arrived of the audio, resampled: what the filter settles from it is
-  # the stage's as it is settled (PROV-12).
-  defp feed(%{resampler: nil} = reader), do: fail(reader, {:wav, :no_rate})
-
-  defp feed(reader) do
-    {resampler, pcm} = Audio.push(reader.resampler, reader.buffer)
-    if pcm != <<>>, do: reader.sink.(pcm)
-    %{reader | resampler: resampler, buffer: <<>>}
-  end
-
-  defp fail(reader, reason), do: %{reader | error: reader.error || reason}
-
-  # The answer is over: the rest of the audio, once the filter has read the
-  # silence that surrounds a clip.
-  defp finish(%{error: error}) when not is_nil(error), do: {:error, error}
-
-  # Fewer than twelve bytes ever arrived: the answer never had the header a WAV
-  # has, so what arrived is raw PCM at the vendor's own rate — and no bytes at
-  # all is an answer with no audio in it.
-  defp finish(%{phase: :magic, buffer: <<>>}), do: {:error, {:wav, :no_audio}}
-  defp finish(%{phase: :magic} = reader), do: reader |> raw() |> spoken()
-
-  # No `data` chunk: there is no audio in this answer.
-  defp finish(%{phase: :chunks}), do: {:error, {:wav, :no_audio}}
-
-  defp finish(reader), do: spoken(reader)
-
-  defp spoken(reader) do
-    pcm = Audio.finish(reader.resampler)
-    if pcm != <<>>, do: reader.sink.(pcm)
-    {:ok, :spoken}
-  end
-
-  ## the WAV
-
-  # What a `fmt ` chunk says: the format of the audio, its channels, its rate and
-  # its sample size. A body that is not that shape says none of it.
-  defp format_fields(
-         <<format::little-16, channels::little-16, rate::little-32, _byte_rate::little-32,
-           _align::little-16, bits::little-16, _::binary>>
-       ) do
-    %{format: format, channels: channels, bits: bits, rate: rate}
-  end
-
-  defp format_fields(_body), do: %{format: nil, channels: nil, bits: nil, rate: nil}
-
-  # What follows a chunk's body, with the padding byte a chunk of odd length
-  # carries.
-  defp pad(rest, size) when rem(size, 2) == 1 and rest != <<>> do
-    binary_part(rest, 1, byte_size(rest) - 1)
-  end
-
-  defp pad(rest, _size), do: rest
+  # The answer is over: what the WAV reader has settled and not yet handed
+  # over, and whether the clause was spoken (PROV-12).
+  defp finish(reader), do: WAV.finish(reader)
 
   ## the request
 

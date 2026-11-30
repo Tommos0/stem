@@ -67,6 +67,22 @@ defmodule VoiceAssistant.Speech.TTS.GroqTest do
     assert chunked == whole
   end
 
+  test "a WAV that declares its own chunk lengths is the same audio (PROV-5, PROV-9)" do
+    # Not every encoder streams: one that writes its answer at the end knows the
+    # length of its RIFF and of its `data` chunk, and a `data` chunk that declares
+    # one is still the audio. Read as a chunk to step over rather than as the
+    # audio, a whole clause comes back as an answer with nothing in it.
+    clip = tone(1_000, 24_000, 1_000)
+    body = wav(clip, 24_000, lengths: :real)
+
+    assert {{:ok, :spoken}, {pcm, _parts}} =
+             synth("a clause", settings(plug(200, "audio/wav", body)))
+
+    assert byte_size(pcm) == 32_000
+    assert_in_delta Audio.rms(pcm), Audio.rms(clip), 0.03
+    assert_in_delta crossings(pcm), 2_000, 4
+  end
+
   test "the rate comes from the answer's own header, not from a number assumed here (PROV-5)" do
     # A second of 48 kHz audio: taken as 24 kHz it would come back as two
     # seconds of it.
@@ -182,17 +198,26 @@ defmodule VoiceAssistant.Speech.TTS.GroqTest do
 
   # What Groq answers: 16-bit mono PCM in a WAV whose RIFF and data lengths are
   # 0xFFFFFFFF, with a LIST chunk between `fmt ` and `data` — the shape its own
-  # encoder writes, measured against the live endpoint.
+  # encoder writes, measured against the live endpoint. `lengths: :real` is the
+  # other shape an encoder writes: the lengths are the answer's own, which is what
+  # one that holds the whole answer before it answers knows.
   defp wav(pcm, rate, opts \\ []) do
     channels = Keyword.get(opts, :channels, 1)
     # The encoder's own LIST chunk, padding and all: `ISFT` says what wrote it.
     list = <<"INFOISFT", 13::little-32, "Lavf61.7.100", 0::8, 0::8>>
+    lengths = Keyword.get(opts, :lengths, :streaming)
 
-    <<"RIFF", 0xFFFFFFFF::little-32, "WAVE", "fmt ", 16::little-32, 1::little-16,
-      channels::little-16, rate::little-32, rate * 2 * channels::little-32,
-      channels * 2::little-16, 16::little-16, "LIST",
+    {riff, data} =
+      case lengths do
+        :streaming -> {0xFFFFFFFF, 0xFFFFFFFF}
+        :real -> {36 + byte_size(list) + byte_size(pcm), byte_size(pcm)}
+      end
+
+    <<"RIFF", riff::little-32, "WAVE", "fmt ", 16::little-32, 1::little-16, channels::little-16,
+      rate::little-32, rate * 2 * channels::little-32, channels * 2::little-16, 16::little-16,
+      "LIST",
       byte_size(list)::little-32>> <>
-      list <> <<"data", 0xFFFFFFFF::little-32>> <> pcm
+      list <> <<"data", data::little-32>> <> pcm
   end
 
   # A tone at a rate that is not the transport's, so a resample is visible.
