@@ -20,9 +20,38 @@ defmodule VoiceAssistant.PipelineTest do
              {["Dr. Smith arrived."], " He was happy."}
   end
 
-  # PIPE-4: a sentence past the configured length is cut at its last comma, and
-  # a clause is never cut in the middle of a word.
-  test "a long sentence is cut at its last comma, and never mid-word (PIPE-4)" do
+  # PIPE-10: a sentence end inside the clause length is the boundary a voice
+  # wants, so it is taken even when an earlier comma is inside that length too.
+  test "a sentence end inside the clause length beats an earlier comma (PIPE-10)" do
+    assert Pipeline.clauses("", "Hello there, friend. And another sentence.", 30) ==
+             {["Hello there, friend."], " And another sentence."}
+  end
+
+  # PIPE-10: past that length the cut falls at the last comma inside it, or at
+  # the last word boundary when there is no comma.
+  test "past the clause length the cut falls at a comma, then at a space (PIPE-10)" do
+    assert Pipeline.clauses("", "One two three, four five six seven eight.", 30) ==
+             {["One two three,"], " four five six seven eight."}
+
+    assert Pipeline.clauses("", "One two three four five six seven eight.", 30) ==
+             {["One two three four five six"], " seven eight."}
+  end
+
+  # PIPE-10: `:clause_max_chars` is what a call cuts with, and a sentence of an
+  # ordinary length is one clause rather than two pieces — at a 30-character
+  # length this sentence was cut at its last space and spoken as "…lokale tijd"
+  # followed by "opvragen.".
+  test "a sentence of a normal length is one clause at the configured length (PIPE-10)" do
+    sentence = "Ik kan de huidige lokale tijd opvragen."
+
+    assert Pipeline.clause_max_chars([]) == 80
+    assert Pipeline.clauses("", sentence) == {[], sentence}
+    assert Pipeline.clauses("", sentence <> " En nog iets.") == {[sentence], " En nog iets."}
+  end
+
+  # PIPE-4, PIPE-10: a sentence past the configured length is cut at its last
+  # comma, and a clause is never cut in the middle of a word.
+  test "a long sentence is cut at its last comma, and never mid-word (PIPE-4, PIPE-10)" do
     assert Pipeline.clauses("", "This is a very long sentence, it goes on and on.", 40) ==
              {["This is a very long sentence,"], " it goes on and on."}
 
@@ -30,8 +59,8 @@ defmodule VoiceAssistant.PipelineTest do
              {["One two three four five six seven eight"], " nine ten."}
   end
 
-  # PIPE-4: a delta that completes nothing holds everything back, a word with no
-  # boundary in it is held whole rather than split, and the same input twice
+  # PIPE-4, PIPE-10: a delta that completes nothing holds everything back, a word
+  # with no boundary in it is held whole rather than split, and the same input twice
   # gives the same answer — the cutting is a function of what it is given.
   test "nothing complete is held back, and a word is never split (PIPE-4)" do
     assert Pipeline.clauses("", "and then") == {[], "and then"}

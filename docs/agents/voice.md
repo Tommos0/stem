@@ -6,14 +6,15 @@ practical knowledge that does not belong in a requirement.
 
 ## The budget, and what spends it
 
-Under 800 ms end to end at p95 (`LAT-1`) is roughly:
+Under 1500 ms end to end at p95 (`LAT-1`) is roughly, measured on a live call
+(`dev/probe_reply.exs`, `:clause_max_chars` 30 to 100):
 
-| Stage | What it may take |
+| Stage | What it takes |
 | --- | --- |
 | end-of-speech detection | 300 ms of silence, by definition (VAD has to hear it) |
 | speech to text final | 150–250 ms for a short utterance |
-| model first token | 150–300 ms, and this is the variable one |
-| first clause cut and synthesized | 150 ms |
+| model first token | 760–960 ms, and this is the variable one |
+| the clause's cut, and the first frame of its audio | 50–290 ms, the cut plus the vendor's first bytes (`PROV-12`) |
 
 The first row is the trap: the silence window that ends the utterance *is* the
 first 300 ms of the budget, so it is the first thing to make adjustable. The

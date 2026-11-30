@@ -94,42 +94,52 @@ config :voice_assistant, :voice,
     "You are a helpful voice assistant. Answer in one or two short sentences, in plain spoken language.",
   # What the assistant says when a stage failed (PIPE-7).
   stage_failed_text: "Sorry, something went wrong. Please say that again.",
-  # The length a sentence is allowed to run before a clause is cut out of it at
-  # its last comma, or at a word boundary when it has no comma (PIPE-4).
+  # The length a clause may reach before it is cut at its last comma, or at its
+  # last word boundary when it has no comma (PIPE-10). A sentence that ends
+  # inside this length ends the clause there, which is the boundary a voice
+  # wants; this is the length at which that preference is given up.
   #
-  # This is a latency parameter, not a style one: the first clause is what LAT-1
+  # It is a latency parameter, not a style one: the first clause is what LAT-1
   # waits for, and a sentence is not finished until it is finished. Measured
-  # live against OpenRouter and Groq (see the parent chat's probe): the model's
-  # first token came 671 ms after the request, its first sentence — 110
-  # characters — was complete 2.15 s in, and the first audio frame of that
-  # sentence's clause followed at 2.26 s. Groq synthesized that sentence's
-  # 7.52 s of audio in ~1.58 s, about 4.8x playback.
+  # live against OpenRouter and Groq with `dev/probe_reply.exs` (a script that
+  # uses the network and the keys and takes CLAUSE_MAX_CHARS):
   #
-  # 30 characters is chosen from those numbers:
+  #   max   first token   clause handed over   first audio   synthesis first frame
+  #    30        841 ms              891 ms      1142 ms                 251 ms
+  #    40        774 ms              823 ms      1089 ms                 266 ms
+  #    60        763 ms              850 ms      1112 ms                 262 ms
+  #    80        876 ms             1141 ms      1410 ms                 269 ms
+  #   100        808 ms              956 ms      1243 ms                 287 ms
   #
-  #   * it is about a quarter of that sentence, so the first audio waits for
-  #     ~30 characters of the model's writing (~0.4 s at the measured rate)
-  #     rather than for the whole sentence's ~1.5 s;
-  #   * it is a phrase, not a word — long enough to be spoken on its own;
-  #   * and the stage is answered with a clause's whole audio before the next
-  #     clause's first frame, so the silence between two clauses is that
-  #     clause's synthesis: ~2.0 s of speech here, synthesized in ~0.43 s at
-  #     the measured rate, inside LAT-3's 500 ms. A longer clause would not be
-  #     (40 characters would be ~0.58 s).
-  clause_max_chars: 30,
+  # The model's first token is most of that, and the clause length moves the
+  # total by little: the first delta carries a sentence's opening in one piece,
+  # so the cut lands within a few hundred milliseconds of the first token at any
+  # of these lengths. 80 is chosen because an ordinary sentence runs 60 to 100
+  # characters — at 60 the fallback to a word boundary still cuts into a
+  # sentence often, at 80 it rarely does — and because the worst first audio
+  # measured here, 1410 ms, is inside LAT-1's 1500 ms.
+  #
+  # The silence between two clauses used to bound this as well: the stage was
+  # answered with a clause's whole audio before the next clause was asked for,
+  # so a longer clause was a longer silence. Synthesis now hands its audio over
+  # as the vendor writes it (PROV-12) and the socket runs ahead of the playout
+  # by the clause's own audio, so what a longer clause costs the next one is the
+  # vendor's first frame — the ~260 ms in the numbers above — and not a whole
+  # clause's synthesis.
+  clause_max_chars: 80,
   # The longest silence allowed between two clauses of one reply (LAT-3).
   clause_gap_ms: 500,
-  # Each stage's own budget, for LAT-4: LAT-1's 800 ms divided between the three
-  # stages that spend it, so a stage over its own share is the one that broke
-  # the path's budget. A tripwire, not a target — a stage over its share is
-  # logged and the utterance still completes.
+  # Each stage's own budget, for LAT-4: LAT-1's 1500 ms divided between the
+  # three stages that spend it, so a stage over its own share is the one that
+  # broke the path's budget. A tripwire, not a target — a stage over its share
+  # is logged and the utterance still completes.
   #
   # The model's share is the one to expect a real call to exceed: measured live
-  # against OpenRouter, its first token came 671 ms after the request. That is
-  # the number the line exists to report.
-  stt_budget_ms: 250,
-  llm_budget_ms: 400,
-  tts_budget_ms: 150
+  # against OpenRouter, its first token came 763 to 964 ms after the request.
+  # That is the number the line exists to report.
+  stt_budget_ms: 450,
+  llm_budget_ms: 750,
+  tts_budget_ms: 300
 
 # The tools a call offers the model, and the grant that decides which (TOOL-1,
 # TOOL-2). The grant is the authorisation — nothing is approved per call on the

@@ -100,7 +100,7 @@ introduces it.
 | Spec | Prefix | Summary |
 | --- | --- | --- |
 | [Pipeline](pipeline.md) | `PIPE` | One process per call, one per utterance; the stages stream, the reply is cut into clauses, and everything is cancellable |
-| [Latency budget](latency.md) | `LAT` | The numbers the audio path is held to: under ~800 ms to first audio, under ~150 ms to go quiet on barge-in, and a harness that fails the suite when they are missed |
+| [Latency budget](latency.md) | `LAT` | The numbers the audio path is held to: under ~1500 ms to first audio, under ~150 ms to go quiet on barge-in, and a harness that fails the suite when they are missed |
 | [Turn taking](turn-taking.md) | `TURN` | Idle, listening, thinking, speaking; voice-activity detection, barge-in, and what an interrupted reply leaves in the transcript |
 | [Transport](transport.md) | `XPORT` | One WebSocket per call: binary PCM16 16 kHz mono both ways, JSON control frames, echo cancellation in the browser |
 | [Call log](call-log.md) | `LOG` | What a call says it did while it does it: every pipeline event as a line on the control channel, shown beside the transcript so a strange call can be read |

@@ -29,11 +29,12 @@ defmodule VoiceAssistant.Pipeline do
   complete and the tail held back, so a caller that keeps the tail needs
   nothing else to ask again with the next delta.
 
-  A clause is cut at a sentence end, and a sentence that has run past
-  `:clause_max_chars` is cut at its last comma (PIPE-4). A partial answer is
-  held back rather than guessed at, so a clause is never cut in the middle of a
-  word, and a clause is all of the text it was cut from but for the space
-  around it — nothing is spoken that is not in the text.
+  A clause is cut at a sentence end while the text is inside
+  `:clause_max_chars`, and one that has run past that length is cut at its last
+  comma inside it, or at its last word boundary when it has no comma (PIPE-4,
+  PIPE-10). A partial answer is held back rather than guessed at, so a clause is
+  never cut in the middle of a word, and a clause is all of the text it was cut
+  from but for the space around it — nothing is spoken that is not in the text.
   """
   @spec clauses(String.t(), String.t()) :: {[String.t()], String.t()}
   def clauses(spoken_so_far, text_so_far), do: clauses(spoken_so_far, text_so_far, max_chars())

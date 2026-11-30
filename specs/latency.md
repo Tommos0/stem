@@ -13,10 +13,19 @@ carrying configured delays, so the numbers are a property of the pipeline rather
 than of whichever vendor answered fast that afternoon. A requirement here is
 enforced by a test that fails, not a dashboard nobody reads.
 
+The first-audio budget is sized on what a live call costs rather than on what
+would be pleasant: the model's first token measures 0.76 to 0.96 s and the
+first frame of a clause about 0.26 s after synthesis is handed it, with the
+clause length anywhere from 30 to 100 characters (`dev/probe_reply.exs`, a
+developer tool that uses the network and the keys). A tighter number was met
+only with the vendors faked. What the budget enforces is that nothing *else* is
+added to that path — and that is what fails the suite when a change spends
+latency it did not have to.
+
 ## Requirements
 
 - **LAT-1** The time from end of speech detected to the first outbound audio
-  frame is at most 800 ms at p95 over the fixture set.
+  frame is at most 1500 ms at p95 over the fixture set.
 - **LAT-2** The time from a barge-in detected to the outbound stream going quiet
   is at most 150 ms.
 - **LAT-3** The longest silence between two clauses of one reply is at most 500
@@ -39,16 +48,20 @@ enforced by a test that fails, not a dashboard nobody reads.
 Each budget is configuration with its default named here, so a slower machine
 can raise one deliberately, with the spec updated in the same change:
 
-- `:stt_budget_ms` (250), `:llm_budget_ms` (400), `:tts_budget_ms` (150) —
-  per-stage, for LAT-4: the three are LAT-1's 800 ms divided between the stages
+- `:stt_budget_ms` (450), `:llm_budget_ms` (750), `:tts_budget_ms` (300) —
+  per-stage, for LAT-4: the three are LAT-1's 1500 ms divided between the stages
   that spend it, so a stage over its own share is the one that broke the path's
   budget. They are tripwires and not targets — a stage over its share is logged
   and the utterance still completes — and a call whose vendor is slower than
   its share says so every time it is.
-- `:first_audio_p95_ms` (800) — LAT-1
+- `:first_audio_p95_ms` (1500) — LAT-1
 - `:barge_in_silence_ms` (150) — LAT-2
 - `:clause_gap_ms` (500) — LAT-3
 - `:tool_filler_after_ms` (1500) — LAT-5
+- `:clause_max_chars` (80) — the length a clause may reach before it is cut at a
+  comma or a word boundary rather than waiting for a sentence end
+  (`specs/pipeline.md`, PIPE-10). It is the only budget here that bounds the
+  model rather than measuring it: it is LAT-1's share of the model's writing.
 
 ## Out of scope
 

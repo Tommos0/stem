@@ -75,14 +75,23 @@ socket while the model is still writing the reply, with the vendors faked. A liv
 call — OpenRouter's `gpt-4o-mini`, Groq's `canopylabs/orpheus-v1-english` — put
 the first audio **1689 ms after the model's request**: 877 ms to the model's
 first token, 74 ms to the first 30-character clause, ~740 ms for Groq to
-synthesize it (~2.7x faster than playback). So **LAT-1's 800 ms is not met on a
+synthesize it (~2.7x faster than playback). So **LAT-1's 800 ms was not met on a
 live call**; its budget is asserted over fixtures and the harness that does it is
 phase 6, so the requirement is neither demonstrated nor refuted here, and the
 figure above is what a real call costs. `dev/probe_reply.exs` reproduces it (a developer tool and not a test: it
 uses the network and the keys), and
 the model's first token and one clause's synthesis are what the first audio is
-made of — not the clause length alone. The three per-stage budgets (250/400/150)
-are LAT-1 divided between the stages, and a real call overruns the model's.
+made of — not the clause length alone.
+
+Re-measured after synthesis began streaming its audio as the vendor writes it
+(`PROV-12`): the same probe and vendors put the first audio at **1089 to 1410 ms
+after the model's request** over clause lengths of 30 to 100 characters, of
+which 760 to 960 ms is the model's first token and 251 to 287 ms the first frame
+of the clause's audio — where the whole clause used to be synthesized before
+that frame (the ~740 ms above). `LAT-1` is therefore **1500 ms**, sized on what
+the path measures rather than on what would be pleasant, and the three per-stage
+budgets (450/750/300) are that divided between the stages, with a real call
+overrunning the model's.
 
 ## 5. Barge-in, end to end
 
@@ -95,7 +104,10 @@ the transcript says what was and was not spoken.
 
 ## 6. The latency harness as a gate
 
-- Fake providers with configured delays (`HARNESS-2`, `HARNESS-3`)
+- Fake providers with configured delays (`HARNESS-2`, `HARNESS-3`), carrying the
+  delays a live call measures — ~0.9 s to the model's first token, ~0.26 s for
+  synthesis's first frame — so what the budget holds is the pipeline's own
+  millimetres rather than the vendors'
 - `LAT-1` to `LAT-3` asserted, and failing the suite (`LAT-6`, `LAT-7`)
 
 Done when: a change that adds 300 ms to the pipeline fails `mix precommit`.
