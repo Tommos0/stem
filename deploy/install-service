@@ -1,0 +1,31 @@
+#!/bin/sh
+# Install the stem dev server as a systemd user service (specs/deploy.md,
+# DEPLOY-6). No root is needed: the unit goes in the user's own unit directory,
+# the user's own manager starts it, and its keys stay in the project's .env.
+#
+#     deploy/install-service
+
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+unit="$unit_dir/stem.service"
+
+mkdir -p "$unit_dir"
+sed "s|@PROJECT_ROOT@|$root|g" "$root/deploy/stem.service" >"$unit"
+echo "wrote $unit"
+
+systemctl --user daemon-reload
+systemctl --user enable --now stem.service
+
+user=$(id -un)
+
+if [ "$(loginctl show-user "$user" -p Linger --value 2>/dev/null)" = yes ]; then
+  echo "linger is on: the service starts at boot and keeps running when you log out"
+else
+  echo "linger is off: it runs while you are logged in (loginctl enable-linger $user changes that)"
+fi
+
+echo "status:  systemctl --user status stem"
+echo "restart: systemctl --user restart stem"
+echo "log:     journalctl --user -u stem -f"

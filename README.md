@@ -74,6 +74,27 @@ Then open http://localhost:4010, click the mic and speak. `localhost` counts as 
 secure context, so the browser allows microphone access; on any other host you
 need HTTPS.
 
+`mix phx.server` is also what the machine's own systemd user manager can run for
+you, so the server starts at boot and comes back if it dies (`specs/deploy.md`):
+
+```sh
+deploy/install-service           # needs no root
+```
+
+Then:
+
+```sh
+systemctl --user status stem     # is it up?
+systemctl --user restart stem    # after a change to mix.exs or the config
+systemctl --user stop stem       # a deliberate stop stays stopped
+journalctl --user -u stem -f     # what it has been saying
+```
+
+It runs in `dev` from this directory and takes its keys from `.env` like any
+other run, so a chat that starts `mix phx.server` here by hand will find
+http://localhost:4010 taken. Whether it starts at boot is the machine's own
+setting (`loginctl enable-linger $USER`, which `deploy/install-service` reports).
+
 The page shows the session you were last in and lists the ones before it, so
 clicking the mic continues that conversation rather than starting a new one;
 **New session** begins another. Everything said is kept, and so is what each

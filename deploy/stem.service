@@ -1,0 +1,31 @@
+# The stem dev server as a systemd user service (specs/deploy.md).
+#
+# Install it with deploy/install-service, which fills in the project root below
+# and puts the unit in the user manager's own directory — no root is needed.
+
+[Unit]
+Description=Stem voice assistant (dev server, http://localhost:4010)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT_ROOT@
+Environment=MIX_ENV=dev
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# The keys are environment, not code: they stay in the project's .env, which is
+# never committed. The file may be missing, and then a stage fails its utterance
+# with a message naming the key rather than the unit refusing to start.
+EnvironmentFile=-@PROJECT_ROOT@/.env
+ExecStart=/usr/bin/mix phx.server
+# The server comes back when the VM dies; a deliberate `systemctl --user stop`
+# leaves it stopped.
+Restart=on-failure
+RestartSec=5
+# SIGTERM goes to mix alone, which stops the endpoint cleanly; the asset watchers
+# it started are killed after TimeoutStopSec.
+KillMode=mixed
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
