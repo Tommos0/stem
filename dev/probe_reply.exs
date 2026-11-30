@@ -60,7 +60,7 @@ defmodule Probe do
     receive do
       {:llm, {:delta, delta}} ->
         text = state.text <> delta
-        {clauses, tail} = Pipeline.clauses(state.said, text, max_chars)
+        {clauses, tail} = Pipeline.clauses(state.said, text, state.max_chars)
         # `said` is what has been cut: the text without the tail held back, as
         # the call itself computes it (`utterance.ex`).
         said = binary_part(text, 0, byte_size(text) - byte_size(tail))
@@ -77,7 +77,16 @@ defmodule Probe do
 
       {:llm, {:done, reason}} ->
         rest = String.replace_prefix(state.text, state.said, "") |> String.trim()
-        state = if rest == "", do: state, else: say(state, rest)
+
+        # A reply whose first clause is only cut when the model stops — a
+        # sentence that never ended, or one longer than the clause length — has
+        # its first clause here, and not in the deltas above.
+        state =
+          if rest == "" do
+            state
+          else
+            say(%{state | first_clause: state.first_clause || now() - state.started}, rest)
+          end
         LLM.close(llm)
         if state.tts, do: TTS.close(state.tts)
         state = %{state | done?: true, stop: reason}
@@ -125,6 +134,7 @@ defmodule Probe do
   end
 
   defp report(state) do
+    File.mkdir_p!("tmp")
     File.write!("tmp/reply.wav", wav(state.audio))
     clauses = state.said_count
 
@@ -132,7 +142,8 @@ defmodule Probe do
     --- measured from the model's request ---
     first token          #{state.first_delta} ms
     first clause ready   #{state.first_clause} ms
-    FIRST AUDIO          #{state.first_audio} ms   <- LAT-1's 800 ms
+    FIRST AUDIO          #{state.first_audio} ms   <- LAT-1's budget is #{budget()} ms
+    synthesis first frame #{ttfb(state)} ms   <- from the clause to its first frame
     clauses              #{clauses} said, #{state.spoken} spoken
     audio                #{byte_size(state.audio)} bytes, ~#{div(byte_size(state.audio), 32)} ms
     stop reason          #{inspect(state.stop)}
@@ -141,6 +152,18 @@ defmodule Probe do
 
     if state.failed? or state.spoken < clauses, do: System.halt(1), else: System.halt(0)
   end
+
+  # What the first frame of the first clause cost after the clause was handed to
+  # synthesis: the term the streaming provider (PROV-12) is meant to shrink from
+  # a clause's whole synthesis to the vendor's first bytes.
+  defp ttfb(%{first_audio: at, first_clause: from})
+       when is_integer(at) and is_integer(from),
+       do: at - from
+
+  defp ttfb(_state), do: nil
+
+  # LAT-1's budget, as the configuration has it.
+  defp budget, do: Keyword.get(Application.get_env(:voice_assistant, :voice, []), :first_audio_p95_ms, "?")
 
   defp wav(pcm) do
     rate = 16_000
