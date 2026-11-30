@@ -38,7 +38,9 @@ defmodule VoiceAssistant.ToolsTest do
   end
 
   test "the request carries the tools the call offers, and carries none when it grants none (TOOL-1)" do
-    {id, _pid} = start_call(llm: [notify: self()])
+    # The call's own grant rather than the build's, so what this asserts does not
+    # move when the shipped grant does (TOOL-1, TOOL-2).
+    {id, _pid} = start_call(tools: [granted: ["clock:read"]], llm: [notify: self()])
     Call.text(id, "what time is it?")
 
     assert_receive {:fake_llm, {:request, _messages, _task}}, 2_000

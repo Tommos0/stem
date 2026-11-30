@@ -89,6 +89,16 @@ case System.get_env("PIPER_VOICES") do
     config :voice_assistant, :lab, Keyword.put(lab, :vendors, Map.put(vendors, :tts, tts))
 end
 
+# Elia's address and its token (ELIA-5, ELIA-8): the token is environment and
+# never code, and the address is the environment's when it names one. This
+# machine's Elia runs on its own development port, which is where the default
+# points. No token is a tool that reaches Elia and is refused, which is what a
+# token is for — and Elia is not proxied, since it is a service beside us and not
+# something the environment's proxy reaches (PIPER-7).
+config :voice_assistant, :tools,
+  elia_url: System.get_env("ELIA_URL", "http://localhost:7000/api/elia"),
+  elia_token: System.get_env("ELIA_TOKEN")
+
 # A stage's request goes through the proxy the environment names, when it names
 # one (PROV-10): Req and Finch do not read those variables themselves, so
 # without this a network behind a proxy fails every stage on name resolution.

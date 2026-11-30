@@ -147,11 +147,16 @@ config :voice_assistant, :voice,
 # is fixed from then on: a grant changed during a call takes effect at the next.
 #
 # The clock reads the time and touches nothing outside the process, so it is
-# granted to every call. The numbers: a tool call has 5 s before the turn cuts
+# granted to every call. The numbers: a tool call has 30 s before the turn cuts
 # it off and tells the model it timed out (TOOL-5) — longer than the 1500 ms
 # after which a turn owes the user a spoken filler (LAT-5), so a slow tool is
 # covered before it is cut off — and a result is truncated to 4000 characters
 # before the model is given it, with the truncation stated in the text (TOOL-8).
+#
+# Elia is granted as well, and the tool that reaches it is a call's only door to
+# Elia (`specs/elia.md`, ELIA-1): a coarse grant, since what it authorises is
+# every operation Elia's API offers, and the address and token it needs are
+# environment and not code (ELIA-5).
 # The sessions on disk (SESS-9): a directory per session under here, holding its
 # transcript and the record of each call (CONV-1, REC-2), and how many turns of a
 # session a request is asked with (CONV-5).
@@ -160,8 +165,8 @@ config :voice_assistant,
   context_limit_turns: 20
 
 config :voice_assistant, :tools,
-  granted: ["clock:read"],
-  tool_timeout_ms: 5_000,
+  granted: ["clock:read", "elia:operate"],
+  tool_timeout_ms: 30_000,
   tool_output_limit: 4_000
 
 # The stage lab (LAB-7): the vendors and models a lab page offers for a stage.

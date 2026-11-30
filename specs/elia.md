@@ -1,6 +1,6 @@
 # Operating Elia
 
-Status: Draft
+Status: Implemented
 
 Elia is the coding agent on this machine: it does work in a project folder and
 says what it did. Stem is the voice in front of it, and what Stem is given is one
@@ -53,6 +53,13 @@ than left with a turn that ended in nothing.
 
 ## Terms
 
+- **Capability** — `elia:operate` is the capability this tool declares, and it is
+  a coarse grant: it covers *every* operation Elia's API offers. Granting it
+  authorises Elia to start a chat that writes files, to be followed, to be
+  answered when it is waiting, and to be stopped — all of it without being asked
+  again. TOOL-4's rule that a capability should be as narrow as the task is why
+  this is worth saying out loud: responsibility for what Elia does passes to the
+  grant the moment a call starts, and the granted scope is a whole project.
 - **Caller** — whoever is talking to Stem. The tool's text is what the caller
   said, and the assistant is who speaks the reply.
 
@@ -94,6 +101,15 @@ than left with a turn that ended in nothing.
 
 ## Tests
 
-- No test: ELIA-1 to ELIA-11 — no code yet; this spec is drafted ahead of the
-  implementation it names. The tool is exercised against an in-process `Plug` in
-  Elia's place, never the network (HARNESS).
+- `test/voice_assistant/tools/elia_test.exs` (ELIA-1, ELIA-2, ELIA-3, ELIA-4,
+  ELIA-5, ELIA-7, ELIA-8, ELIA-10, ELIA-11) — the capability it needs and the
+  offer that follows from the grant and no more, the schema's one string
+  argument, the text posted as one plain-text request carrying the configured
+  address and token, Elia's reply being the tool's whole result, a call that was
+  not offered it not finding it by name, each of Elia's refusals answered
+  distinctly, Elia out of reach answered as unreachable, and a request that
+  failed not retried — all against an in-process `Plug` in Elia's place, so no
+  test reaches the network (HARNESS).
+- `test/voice_assistant/tools_test.exs` (ELIA-6, ELIA-9) — the deadline of TOOL-5
+  and the truncation of TOOL-8 are the turn's and not this tool's, and this tool
+  adds none of its own: what that file covers for a tool is what covers this one.

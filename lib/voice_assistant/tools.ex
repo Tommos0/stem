@@ -20,7 +20,7 @@ defmodule VoiceAssistant.Tools do
   @default_timeout_ms 5_000
   @default_output_limit 4_000
 
-  @default_tools [VoiceAssistant.Tools.Clock]
+  @default_tools [VoiceAssistant.Tools.Clock, VoiceAssistant.Tools.Elia]
 
   @defaults [
     granted: [],
