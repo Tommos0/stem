@@ -137,22 +137,30 @@ Done when: a change that adds 300 ms to the pipeline fails `mix precommit`.
   `python3 -m piper.http_server -m <voice>`
 
 Done when: a lab page speaks a clause through Piper, and the clause's synthesis
-time on this machine is in the commit message (LAT-8). A voice whose synthesis of
-a clause does not fit inside `:clause_gap_ms` (LAT-3) is not one a call can be
-given, and the open decision below is settled with that number.
+time on this machine is in the commit message (LAT-8). A voice is measured by its
+first clause against LAT-1 and by its cold start, not by the silence between
+clauses: a clause answered whole is written out at the playout rate, so it is
+LAT-1's first audio that pays for it (`specs/latency.md`).
 
 Not measured by the suite: the provider, the lab entry and the configuration
 are in (`lib/voice_assistant/speech/tts/piper.ex`), tested against an in-process
 `Plug` (PIPER-8) — which says what the code does and nothing about this machine.
 
-Measured since, on this machine: Piper and two voices are installed and run as a
-service of their own (`deploy/piper.service`), and one clause of 63 characters
-through the provider cost 365–430 ms warm and 474–496 ms cold in
-`nl_NL-mls-medium`, and 665–1000 ms in `en_US-lessac-medium`. That is the clause's whole synthesis — the
-service answers a clause's whole WAV — so it is the silence between two clauses
-(`:clause_gap_ms`, 500 ms, LAT-3): inside it for a short clause, over it for a
-long one. That is the number the open decision below is settled with
-(`docs/agents/voice.md`).
+Measured since, on this machine (`LAT-8`): Piper and sherpa's `nl_NL-alex-medium`
+are installed and run as services of their own, and one clause through the
+provider's first audio frame costs 0.17 to 0.53 s warm at 14 to 237 characters
+(Piper `nl_NL-mls-medium` 0.19–0.40 / 0.54–1.15 / 1.16–1.27 s; the speech
+service 0.17–0.53 / 0.40–1.00 / 1.26–1.65 s), and 1.3 to 3.1 s for the first
+clause after a service starts. Measured through the production call, the longest
+silence between two clauses is 25 to 35 ms for both voices at every one of those
+lengths (115 ms at worst), against LAT-3's 500 ms, and every clause of a normal length is over
+`:tts_budget_ms` (426 to 542 ms), which LAT-4 logs (`docs/agents/voice.md`).
+
+The decision that paragraph was for: **a call may speak with the local voice.**
+`:tts` pointed at Piper or at the speech service is configuration (PROV-6), it
+costs LAT-1 a first clause of at most about 550 ms at `:clause_max_chars` 80, and
+what has to be arranged is the cold start — a service whose model is not loaded
+yet spends 1.3 to 3.1 s on its first clause, which is LAT-1's whole budget.
 
 ## Open decisions for the user
 
@@ -160,5 +168,3 @@ long one. That is the number the open decision below is settled with
 - Whether the app keeps the name `VoiceAssistant` in a repo called `stem`.
 - Whether a wake word is wanted (an always-listening browser tab is not the same
   product as a wake word, and the specs assume the former).
-- Whether the local voice becomes the `:tts` stage of a call (`specs/piper.md`),
-  once its synthesis on this machine is measured against `LAT-3`.

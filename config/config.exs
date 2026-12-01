@@ -119,14 +119,17 @@ config :voice_assistant, :voice,
   # sentence often, at 80 it rarely does — and because the worst first audio
   # measured here, 1410 ms, is inside LAT-1's 1500 ms.
   #
-  # The silence between two clauses used to bound this as well: the stage was
-  # answered with a clause's whole audio before the next clause was asked for,
-  # so a longer clause was a longer silence. Synthesis now hands its audio over
-  # as the vendor writes it (PROV-12) and the socket runs ahead of the playout
-  # by the clause's own audio, so what a longer clause costs the next one is the
-  # vendor's first frame — the ~260 ms in the numbers above — and not a whole
-  # clause's synthesis.
+  # The silence between two clauses does not bound this: the socket writes a
+  # clause out at the rate it plays, so a clause's audio runs ahead of the
+  # playout and the next clause is synthesized behind it. What this bounds is
+  # the first clause — LAT-1's first audio — and with a local voice that is its
+  # synthesis at the voice's own rate, about 550 ms at this length.
   clause_max_chars: 80,
+  # The shortest clause a comma may end (PIPE-10). Shorter than this the cut
+  # falls at a word boundary instead, so a reply that opens with "Ja," or
+  # "Nou, " is one clause and not an interjection with a sentence end after it.
+  # Where a clause is cut, never how long one may be: no latency is spent here.
+  clause_min_chars: 16,
   # The longest silence allowed between two clauses of one reply (LAT-3).
   clause_gap_ms: 500,
   # Each stage's own budget, for LAT-4: LAT-1's 1500 ms divided between the
@@ -137,6 +140,13 @@ config :voice_assistant, :voice,
   # The model's share is the one to expect a real call to exceed: measured live
   # against OpenRouter, its first token came 763 to 964 ms after the request.
   # That is the number the line exists to report.
+  #
+  # The synthesis share is sized on a vendor's first frame (~260 ms). A clause
+  # answered whole — Piper, or the speech service — is counted when its last
+  # frame arrives, at 426 to 542 ms for 66 to 82 characters, so a call speaking
+  # with a local voice logs a violation per clause. That is the tripwire
+  # working: keep it, or raise this share on a machine that runs local voices
+  # only, in a change that says so in `specs/latency.md`.
   stt_budget_ms: 450,
   llm_budget_ms: 750,
   tts_budget_ms: 300

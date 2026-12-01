@@ -29,7 +29,9 @@ latency it did not have to.
 - **LAT-2** The time from a barge-in detected to the outbound stream going quiet
   is at most 150 ms.
 - **LAT-3** The longest silence between two clauses of one reply is at most 500
-  ms.
+  ms, measured as the longest gap between two outbound audio frames — which is
+  the silence the page plays, the frames being written at the rate they play
+  (XPORT-9).
 - **LAT-4** A stage that exceeds its own configured budget is logged as a
   violation naming the stage, the utterance and the measured value, and the
   utterance is still completed.
@@ -42,6 +44,25 @@ latency it did not have to.
   reported as advice.
 - **LAT-8** The measured values of the last harness run are written into the
   commit message of any change that touches the audio path.
+
+A clause answered whole is not a gap. A vendor that answers a clause as one WAV
+— the local voices do (`specs/piper.md`, `specs/sherpa.md`) — hands the stage
+that clause's audio in a burst, and the socket writes it one frame per
+`:frame_ms`, so the clause is still playing while the next one is synthesized and
+the silence between them is the time to the next clause's first frame rather than
+its whole synthesis. Measured through the production call on this machine it is
+25 to 35 ms for both local voices at clauses of 14 to 237 characters, 115 ms at
+worst over the runs taken, against this requirement's 500 ms (`LAT-8`). What a local voice spends is therefore LAT-1's first clause — a
+clause is at most `:clause_max_chars` long, so bounded by its synthesis of about
+550 ms, and 1.3 to 3.1 s cold until the service has loaded its model — and not
+LAT-3.
+
+That is also why a local voice trips LAT-4 on every clause of a normal length:
+`:tts_budget_ms` is sized on a vendor's first frame (about 260 ms), where a
+clause answered whole is counted when its last frame arrives, at 426 to 542 ms
+for 66 to 82 characters. The tripwire is doing its job and the utterance still
+completes. A machine that runs only local voices may raise its share
+deliberately, in a change that says so here.
 
 ## Configuration
 
@@ -61,7 +82,14 @@ can raise one deliberately, with the spec updated in the same change:
 - `:clause_max_chars` (80) — the length a clause may reach before it is cut at a
   comma or a word boundary rather than waiting for a sentence end
   (`specs/pipeline.md`, PIPE-10). It is the only budget here that bounds the
-  model rather than measuring it: it is LAT-1's share of the model's writing.
+  model rather than measuring it: it is LAT-1's share of the model's writing,
+  and it also bounds the first clause's synthesis, a clause answered whole
+  costing its speaker's rate times this length.
+- `:clause_min_chars` (16) — the shortest clause a comma may end. Shorter than
+  this a comma is not a boundary and the cut falls at a word boundary instead
+  (PIPE-10), because a reply opening with "Ja," would otherwise be spoken as
+  two pieces with a sentence end between them. It changes where a clause is cut
+  and not how long a clause may be, so it costs no latency.
 
 ## Out of scope
 

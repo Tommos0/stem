@@ -14,8 +14,13 @@ Like Piper it is a program on the machine and not a library in the app, so it
 answers HTTP on an address of its own, and the app keeps knowing nothing about it
 beyond the behaviours (`specs/providers.md`, PROV-1) and configuration (PROV-6).
 What it costs is what Piper costs — a clause is answered whole, and a model is
-only as fast as the machine running it — so which stage of which call is given it
-is a measurement, not a default (`specs/latency.md`, LAT-8).
+only as fast as the machine running it. Because a clause's audio is played out as
+it arrives, that cost lands on LAT-1's first clause and not on LAT-3's gap
+between clauses (`specs/latency.md`); measured on this machine one clause of 14 to
+237 characters costs 0.17 to 1.65 s warm and 1.3 to 3.1 s for the first one after
+the service starts. Which stage of which call is given it is therefore a
+measurement (LAT-8), and a call's `:tts` stage may be pointed at it (the decision
+in `specs/plans/build-order.md`, phase 9).
 
 ## Requirements
 

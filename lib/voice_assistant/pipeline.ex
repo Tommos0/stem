@@ -8,7 +8,9 @@ defmodule VoiceAssistant.Pipeline do
   be tested on its own: the utterance drives it, the call logs what it says.
   """
 
-  @default_max_chars 40
+  @default_max_chars 80
+
+  @default_min_chars 16
 
   @default_system_prompt "You are a helpful voice assistant. Answer in one or two short sentences, in plain spoken language."
 
@@ -271,7 +273,7 @@ defmodule VoiceAssistant.Pipeline do
     if String.length(pending) > max do
       window = String.slice(pending, 0, max)
 
-      case last_of(window, ",") do
+      case comma_at(window) do
         nil ->
           case last_of(window, " ") do
             nil -> :hold
@@ -283,6 +285,21 @@ defmodule VoiceAssistant.Pipeline do
       end
     else
       :hold
+    end
+  end
+
+  # The last comma inside the window, unless the clause it would end is shorter
+  # than `:clause_min_chars` (PIPE-10). A reply that opens with "Ja," is then
+  # spoken as one clause rather than as an interjection with a sentence end
+  # after it, and the cut falls at the word boundary behind the length instead.
+  defp comma_at(window) do
+    case last_of(window, ",") do
+      nil ->
+        nil
+
+      at ->
+        clause = window |> binary_part(0, at) |> String.trim()
+        if String.length(clause) >= min_chars(), do: at
     end
   end
 
@@ -368,6 +385,21 @@ defmodule VoiceAssistant.Pipeline do
     case text do
       <<_::binary-size(at), byte, _::binary>> -> byte
       _ -> nil
+    end
+  end
+
+  # The shortest clause a comma may end (PIPE-10): shorter than this, a comma is
+  # not a boundary and the cut falls at a word boundary instead.
+  defp min_chars do
+    case Application.get_env(:voice_assistant, :voice, []) do
+      settings when is_list(settings) ->
+        case Keyword.get(settings, :clause_min_chars) do
+          min when is_integer(min) and min >= 0 -> min
+          _ -> @default_min_chars
+        end
+
+      _ ->
+        @default_min_chars
     end
   end
 

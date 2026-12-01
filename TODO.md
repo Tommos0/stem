@@ -5,28 +5,29 @@ Open decisions and work not yet done. Requirement IDs are the specs' (`specs/`);
 
 ## Decide — needs the user
 
-- [ ] **The three stage budgets have no number.** `:stt_budget_ms`,
-      `:llm_budget_ms` and `:tts_budget_ms` are `nil` in `config/config.exs`, so
-      LAT-4 cannot fire: a stage with no budget is not a stage over one.
-      `specs/latency.md`'s `## Configuration` section says each budget is
-      "configuration with the defaults above", but names no number for any of
-      them — LAT-1's 800 ms is the whole path's first audio, not one stage's.
-      Setting them is a spec change, made in the same change as the numbers.
-- [ ] **`:clause_max_chars: 30`** (`config/config.exs`) decides LAT-1's first
-      audio: clause cutting waits for a sentence end, so the cut at a long
-      sentence's last comma is what starts the reply early. 30 was argued from
-      the live probe in the reply-loop brief (671 ms to the first token, ~2.15 s
-      and 110 characters to the first sentence end, synthesis ~4.8× faster than
-      playback). The spec's rule is not in question; the length is — measure it
-      live and revisit it.
+- [ ] **`:tts_budget_ms` (300) is every clause of a local voice.** The budgets
+      have numbers now (`config/config.exs`: 450 / 750 / 300), but 300 is sized
+      on a vendor's first frame; a clause answered whole is counted when its
+      last frame arrives, 426–542 ms for 66–82 characters, so a call speaking
+      with Piper or the speech service logs a LAT-4 violation per clause. The
+      tripwire is working, and the utterance still completes (`specs/latency.md`).
+      Keep 300 and accept the log, or raise the synthesis share on a machine
+      that runs local voices only — a number, in a change that says so.
+- [ ] **`:clause_max_chars` (80) decides LAT-1's first audio**: clause cutting
+      waits for a sentence end, so the cut at a long sentence's last comma is
+      what starts the reply early, and a clause answered whole is synthesized at
+      the speaker's rate times this length (about 550 ms with a local voice). It
+      was raised from 30 and the "Ik kan de huidige lokale tijd opvragen." case
+      was the reason; the length is still worth a live measurement.
 - [ ] **The reply's audio frames go out at the frame interval, not all at once**
       — a deliberate deviation from the reply-loop brief. `assets/js/voice.js`
       stops playback when the call leaves `:speaking`, so writing a whole clause
       to the socket at once would truncate its last clause and let the tail play
       over a barge-in. If immediate writing is wanted, the page's playback has
       to change with it.
-- [ ] **LAT-1 (800 ms to first audio) is not demonstrated**, and by the probe's
-      numbers clause cutting alone does not meet it with `openai/gpt-4o-mini`.
+- [ ] **LAT-1 (1500 ms to first audio at p95) is not demonstrated**, and by the
+      probe's numbers clause cutting alone does not meet it with
+      `openai/gpt-4o-mini`.
       Nothing in this tree measured it: no test touches the network, and the
       latency harness is phase 6. Either accept the requirement's status as it
       stands, or change what the reply waits for.

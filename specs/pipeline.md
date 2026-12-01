@@ -41,7 +41,11 @@ supervised process tree. What the stages must achieve is `specs/latency.md`
   text that has run past that length without one is cut at its last comma
   inside the length, or failing that at its last word boundary, so a sentence
   end is preferred to a comma and a comma to a space, and a word with no
-  boundary inside the length is held back whole rather than split.
+  boundary inside the length is held back whole rather than split. A comma that
+  would leave a clause shorter than `:clause_min_chars` is not a boundary: the
+  cut falls at the last word boundary inside the length instead, so a reply that
+  opens with "Ja," or "Nou, " is not spoken as two pieces with a sentence end
+  between them.
 
 ## Terms
 
@@ -65,5 +69,5 @@ supervised process tree. What the stages must achieve is `specs/latency.md`
 
 - `test/voice_assistant/call_test.exs` (PIPE-1, PIPE-3, PIPE-6, PIPE-7, PIPE-8) — the call process owns the call and the events it sends, the utterance streams its audio back as it produces it, a hypothesis reaches the socket while the user is still speaking, the utterance's time to first audio is stamped from the end of speech, a barge-in closes the speech-to-text stage so that the interrupted utterance emits no final, and a stage that failed is stopped rather than left asking its vendor for the rest of the call, the assistant says the stage failed, and the call returns to listening.
 - No test: PIPE-2 — the utterance does run as a supervised child of the call and barge-in terminates it, but nothing yet asserts the subtree shutdown as such: that is phase 5's cancellation test alongside LAT-2.
-- `test/voice_assistant/pipeline_test.exs` (PIPE-3, PIPE-4, PIPE-9, PIPE-10) — a reply is cut into clauses at a sentence end while the text is inside the clause length and at a comma once it is past it, a cut past the length falls at the last space when there is no comma, a word with no boundary inside the length is held back whole, a number is not split across two clauses, and the model's request carries the final transcript and the results of the tools the model asked for, and no partial; and `test/voice_assistant/call_test.exs` (PIPE-4) — a clause is synthesized as soon as it is complete, so the first clause's audio arrives while the rest of the reply is still being written.
+- `test/voice_assistant/pipeline_test.exs` (PIPE-3, PIPE-4, PIPE-9, PIPE-10) — a reply is cut into clauses at a sentence end while the text is inside the clause length and at a comma once it is past it, a cut past the length falls at the last space when there is no comma and at the space when the only comma inside the length would leave a clause shorter than `:clause_min_chars`, a word with no boundary inside the length is held back whole, a number is not split across two clauses, and the model's request carries the final transcript and the results of the tools the model asked for, and no partial; and `test/voice_assistant/call_test.exs` (PIPE-4) — a clause is synthesized as soon as it is complete, so the first clause's audio arrives while the rest of the reply is still being written.
 - No test: PIPE-5 — a generation is started on the final transcript, so nothing is started on a partial and abandoned when the final differs from it; starting one earlier is a latency decision of its own, and PROV-11 is what would make a partial safe to start on.

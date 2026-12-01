@@ -30,11 +30,32 @@ defmodule VoiceAssistant.PipelineTest do
   # PIPE-10: past that length the cut falls at the last comma inside it, or at
   # the last word boundary when there is no comma.
   test "past the clause length the cut falls at a comma, then at a space (PIPE-10)" do
-    assert Pipeline.clauses("", "One two three, four five six seven eight.", 30) ==
-             {["One two three,"], " four five six seven eight."}
+    assert Pipeline.clauses("", "One two three four, five six seven eight.", 30) ==
+             {["One two three four,"], " five six seven eight."}
 
     assert Pipeline.clauses("", "One two three four five six seven eight.", 30) ==
              {["One two three four five six"], " seven eight."}
+  end
+
+  # PIPE-10: a comma that would end a clause shorter than `:clause_min_chars` is
+  # not a boundary. A reply that opens with "Ja," is then one clause, cut at a
+  # word boundary, rather than an interjection followed by a sentence end — and
+  # it costs no latency, the clause being shorter than the length either way.
+  test "a comma that would end a clause shorter than the minimum is not a boundary (PIPE-10)" do
+    reply =
+      "Ja, dat klopt helemaal en ik heb dat gisteren ook al tegen je gezegd toen we het over de opname hadden."
+
+    assert {[clause], rest} = Pipeline.clauses("", reply, 80)
+
+    assert clause ==
+             "Ja, dat klopt helemaal en ik heb dat gisteren ook al tegen je gezegd toen we"
+
+    assert rest == " het over de opname hadden."
+
+    # At a length where the comma is the only boundary before it, the cut falls
+    # at the word boundary behind it rather than after "Nee,".
+    assert Pipeline.clauses("", "Nee, dat klopt helemaal niet en dat is jammer genoeg zo.", 30) ==
+             {["Nee, dat klopt helemaal niet"], " en dat is jammer genoeg zo."}
   end
 
   # PIPE-10: `:clause_max_chars` is what a call cuts with, and a sentence of an
@@ -230,5 +251,31 @@ defmodule VoiceAssistant.PipelineTest do
 
     assert [%{role: "system", content: system} | _rest] = messages
     refute system =~ "Earlier in this conversation"
+  end
+end
+
+# PIPE-10: the lengths a clause is cut at are configuration, and what the module
+# falls back to when it finds none is the same length this machine is configured
+# with — a module constant that disagreed with `config/config.exs` would cut at
+# a length no one declared, silently and only where the configuration is missing.
+# It replaces the configuration to see that, so it is not one of the async tests.
+defmodule VoiceAssistant.PipelineDefaultsTest do
+  use ExUnit.Case, async: false
+
+  alias VoiceAssistant.Pipeline
+
+  test "the module's fallback clause length is the configured one (PIPE-10)" do
+    configured = Application.get_env(:voice_assistant, :voice, [])
+
+    on_exit(fn -> Application.put_env(:voice_assistant, :voice, configured) end)
+
+    reply = "Ja, dat klopt helemaal en ik heb dat gisteren ook al tegen je gezegd."
+
+    Application.put_env(:voice_assistant, :voice, [])
+    assert Pipeline.clause_max_chars([]) == 80
+    assert Pipeline.clauses("", reply) == Pipeline.clauses("", reply, 80)
+
+    Application.put_env(:voice_assistant, :voice, configured)
+    assert Pipeline.clauses("", reply) == Pipeline.clauses("", reply, 80)
   end
 end

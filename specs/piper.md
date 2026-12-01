@@ -12,11 +12,16 @@ it beyond the behaviour (`specs/providers.md`, PROV-1, PROV-5), and pointing the
 `:tts` stage of a call at it is a configuration change (PROV-6).
 
 What it costs is latency, and that is the number to settle before a call is
-given it: piper answers with a clause's whole WAV, as the vendor providers do, so
-the silence between two clauses is one clause's synthesis — the gap
-`specs/latency.md` (LAT-3) bounds. That time is a property of the voice's quality
-tier, the machine and the speaking speed, so the voice is chosen for the budget
-and the measurement that says it fits is what turns it on for a call (LAT-8).
+given it. Piper answers with a clause's whole WAV, so a clause's synthesis is one
+burst of audio: the socket writes that burst out at the rate it plays and the
+next clause is synthesized while it does, so what a clause costs the reply is the
+first clause's synthesis — LAT-1 — and not the silence between clauses, which
+LAT-3 bounds (`specs/latency.md`). Measured on this machine through this provider,
+one clause costs 0.17 to 0.53 s warm at 14 to 237 characters, and 1.3 to 3.1 s
+for the first clause after the service starts, while it loads its model. That
+time is a property of the voice's quality tier, the machine and the speaking
+speed, so the voice is chosen on those numbers (LAT-8), and a call may speak with
+it (the decision in `specs/plans/build-order.md`, phase 9).
 
 ## Requirements
 
