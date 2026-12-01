@@ -27,6 +27,37 @@ defmodule VoiceAssistant.Speech.TTSTest do
     assert_receive {^tag, {:spoken, "a clause of the reply"}}, 500
   end
 
+  # VOICE-2: a stage pointed at another voice between two clauses finishes the
+  # clause already given with the provider and settings it was asked of, and asks
+  # the next one of the new voice — nothing of the first is asked for again, and
+  # the framing stays the transport's own (XPORT-2).
+  test "a stage switched between clauses asks the next one of the new voice (VOICE-2)",
+       %{tag: tag} do
+    stream = open(tag, settings(audio: TestAudio.tone(60)))
+
+    TTS.say(stream, "the clause before the switch")
+    assert_receive {^tag, {:spoken, "the clause before the switch"}}, 500
+
+    # The clause in flight is the one before the switch, and its audio is the
+    # provider's it was asked of.
+    assert frames_within(tag, 200) == Audio.frames(TestAudio.tone(60), 16_000, 20)
+
+    # The call's voice changes here, between two clauses.
+    TTS.set_voice(stream, FakeTTS, settings(audio: TestAudio.tone(120)))
+
+    TTS.say(stream, "the clause after the switch")
+
+    # What the stage asks next is the new voice's: the audio its settings name,
+    # in frames of the transport's own length.
+    frames = frames_within(tag, 500)
+
+    assert frames == Audio.frames(TestAudio.tone(120), 16_000, 20)
+    assert_receive {^tag, {:spoken, "the clause after the switch"}}, 500
+
+    # And the clause before it was spoken once, not asked for again.
+    refute_received {^tag, {:spoken, "the clause before the switch"}}
+  end
+
   test "audio handed over in parts is framed as the parts arrive (PROV-12)", %{tag: tag} do
     parent = self()
 

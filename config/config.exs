@@ -173,6 +173,12 @@ config :voice_assistant, :voice,
 # Elia (`specs/elia.md`, ELIA-1): a coarse grant, since what it authorises is
 # every operation Elia's API offers, and the address and token it needs are
 # environment and not code (ELIA-5).
+#
+# The voice is granted too (`specs/voice-switch.md`, VOICE-6): what it authorises
+# is another synthesis voice for the call it is spoken in — one of the vendors
+# and voices this configuration offers for `:tts` (LAB-7) — and not a key, a
+# secret or anything of the machine's, so a call can be repointed mid-sentence
+# without ending it.
 # The sessions on disk (SESS-9): a directory per session under here, holding its
 # transcript and the record of each call (CONV-1, REC-2), and how many turns of a
 # session a request is asked with (CONV-5).
@@ -181,7 +187,7 @@ config :voice_assistant,
   context_limit_turns: 20
 
 config :voice_assistant, :tools,
-  granted: ["clock:read", "elia:operate"],
+  granted: ["clock:read", "elia:operate", "voice:choose"],
   tool_timeout_ms: 30_000,
   tool_output_limit: 4_000
 

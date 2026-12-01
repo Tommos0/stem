@@ -57,6 +57,167 @@ defmodule VoiceAssistant.CallTest do
     assert settings[:voice] == "en_US-lessac-medium"
   end
 
+  # VOICE-1, VOICE-9: a running call is pointed at another voice — piper, with a
+  # service standing in for it (HARNESS-6) — without ending it, and the line it
+  # writes names the provider, the model and the voice its stage now runs with
+  # (LOG-8, LOG-9).
+  test "a running call is pointed at another voice (VOICE-1, VOICE-9)" do
+    {id, pid} = start_call(tts: [plug: piper_service()])
+
+    assert {:ok, text} = Call.choose_voice(id, piper_choice())
+    assert text == "Now speaking with Piper: en_US-lessac-medium."
+
+    assert_receive {:voice,
+                    {:log, %{source: "tts", kind: "voice", text: line, figures: figures}}},
+                   1_000
+
+    assert line == "speaking with Piper: en_US-lessac-medium"
+
+    assert %{
+             "provider" => provider,
+             "model" => "en_US-lessac-medium",
+             "voice" => "en_US-lessac-medium"
+           } = figures
+
+    assert provider == inspect(Piper)
+
+    # The same call, speaking with the voice it was pointed at ...
+    assert %{
+             provider: Piper,
+             model: "en_US-lessac-medium",
+             voice: "en_US-lessac-medium"
+           } = :sys.get_state(pid).tts_settings |> Map.new()
+
+    # ... and a call still: what is said to it next is spoken back, in the new
+    # voice.
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:audio, _frame}}, 2_000
+
+    assert_receive {:voice,
+                    {:log, %{kind: "tts", text: "spoken " <> _, figures: %{"provider" => spoke}}}},
+                   2_000
+
+    assert spoke == inspect(Piper)
+  end
+
+  # VOICE-2: a reply in flight is switched between two clauses. The clause being
+  # spoken when the switch lands finishes with the provider it was asked of, and
+  # the clause after it is asked of the new one — and the first is not asked for
+  # again.
+  test "a reply in flight is switched between two clauses (VOICE-2)" do
+    {id, _pid} =
+      start_call(
+        tools: [granted: ["test:tool"], tools: [TestTool], notify: self(), hold: true],
+        llm: [
+          deltas: ["Hello there. "],
+          tool_call: %{id: "call_1", name: "test_tool", arguments: "{}"},
+          stop_reason: :tool_calls,
+          then_deltas: ["How are you?"]
+        ],
+        tts: [audio: TestAudio.tone(200), plug: piper_service()]
+      )
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    # The clause the reply began with was spoken by the provider the call
+    # started with.
+    assert_receive {:voice,
+                    {:log, %{kind: "tts", text: "spoken \"Hello there.\"" <> _, figures: first}}},
+                   2_000
+
+    assert first["provider"] == inspect(FakeTTS)
+
+    # The turn is held by its tool call, so this is the moment between the two
+    # clauses: the switch lands here.
+    assert_receive {:tool_run, %{pid: tool}}, 2_000
+    assert {:ok, _text} = Call.choose_voice(id, piper_choice())
+    send(tool, :go)
+
+    # The clause after the switch is the new voice's ...
+    assert_receive {:voice,
+                    {:log, %{kind: "tts", text: "spoken \"How are you?\"" <> _, figures: second}}},
+                   2_000
+
+    assert second["provider"] == inspect(Piper)
+
+    # ... and the clause before it was not asked for a second time.
+    refute_received {:voice, {:log, %{kind: "tts", text: "spoken \"Hello there.\"" <> _}}}
+  end
+
+  # VOICE-3, VOICE-10: a voice configuration does not offer is refused with the
+  # message saying which one it offers, and the call goes on speaking with the
+  # voice it had.
+  test "a voice configuration does not offer is refused (VOICE-3, VOICE-10)" do
+    {id, pid} = start_call([])
+
+    assert {:error, message} = Call.choose_voice(id, %{"vendor" => "Piper", "model" => "nope"})
+    assert message =~ ~s("nope" is not a Piper tts model)
+    assert message =~ "en_US-lessac-medium"
+
+    assert_receive {:voice, {:log, %{source: "tts", kind: "error", text: line}}}, 1_000
+    assert line == "voice not changed: " <> message
+
+    assert :sys.get_state(pid).tts_settings[:provider] == FakeTTS
+    assert_speaks_with(id, FakeTTS)
+  end
+
+  # VOICE-4: a provider that cannot be opened — here a service that answers that
+  # it is not there — is refused with its own message, and the call keeps the
+  # voice it had (PIPER-6).
+  test "a provider that cannot be opened is refused (VOICE-4)" do
+    {id, pid} = start_call(tts: [plug: piper_service(503)])
+
+    assert {:error, message} = Call.choose_voice(id, piper_choice())
+    assert message =~ "cannot reach piper"
+    assert message =~ "it answered 503"
+
+    assert_receive {:voice, {:log, %{source: "tts", kind: "error", text: line}}}, 1_000
+    assert line =~ "voice not changed"
+
+    assert :sys.get_state(pid).tts_settings[:provider] == FakeTTS
+    assert_speaks_with(id, FakeTTS)
+  end
+
+  # VOICE-5: the switch is the call's and not the configuration's, so a call
+  # started after it speaks with the stage configuration gives (PROV-6).
+  test "a switch changes no configuration (VOICE-5)" do
+    configured = Providers.settings(:tts)
+    {id, _pid} = start_call(tts: [plug: piper_service()])
+
+    assert {:ok, _text} = Call.choose_voice(id, piper_choice())
+    assert Providers.settings(:tts) == configured
+
+    plain = "call-#{System.unique_integer([:positive])}"
+    {:ok, plain_pid} = Call.start(plain, self(), stages: [])
+    on_exit(fn -> Call.close(plain) end)
+
+    assert %{provider: provider} = :sys.get_state(plain_pid).tts_settings |> Map.new()
+    assert provider == configured[:provider]
+    refute provider == Piper
+  end
+
+  # VOICE-12: the provider is checked off the call's own process, so the call
+  # answers while it is being checked — the audio path never waits for a switch
+  # (LAT-1, LOG-4).
+  test "the call answers while the new provider is being checked (VOICE-12)" do
+    {id, _pid} = start_call(tts: [plug: slow_service()])
+
+    task = Task.async(fn -> Call.choose_voice(id, piper_choice()) end)
+
+    # The service has the request and has not answered it: the switch is being
+    # checked right now.
+    assert_receive {:checking, service}, 1_000
+
+    # And the call is not held by it: it answers what it is asked, at once.
+    assert Call.state(id) == :idle
+
+    send(service, :go)
+    assert {:ok, _text} = Task.await(task, 5_000)
+  end
+
   test "speech moves the call to listening (TURN-1, TURN-3)", %{id: id} do
     TestAudio.feed(id, TestAudio.tone(40))
 
@@ -1409,6 +1570,78 @@ defmodule VoiceAssistant.CallTest do
       fun.(lines) -> lines
       tries == 0 -> flunk("the record never got there: #{inspect(lines)}")
       true -> Process.sleep(5) && await_record(session, call, fun, tries - 1)
+    end
+  end
+
+  # A switch to the tree's local voice: a vendor, its model and its voice as a
+  # lab page names them (LAB-7, VOICE-6).
+  defp piper_choice do
+    %{"vendor" => "Piper", "model" => "en_US-lessac-medium", "voice" => "en_US-lessac-medium"}
+  end
+
+  # The clause the call speaks next is the given provider's: what the call does
+  # after a switch that did not land is speak with the one it had.
+  defp assert_speaks_with(id, provider) do
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice,
+                    {:log, %{kind: "tts", text: "spoken " <> _, figures: %{"provider" => spoke}}}},
+                   2_000
+
+    assert spoke == inspect(provider)
+  end
+
+  # Piper's own service standing in for it (HARNESS-6): `GET /info` says what it
+  # is and `POST /synthesize` answers with a clause's audio, as
+  # `python3 -m piper.http_server` does. A service that answers something else
+  # than 200 is one that is not there (PIPER-6).
+  defp piper_service(status \\ 200) do
+    test = self()
+    audio = wav(tone(50))
+
+    fn conn ->
+      case {conn.method, conn.request_path} do
+        {"GET", "/info"} ->
+          Plug.Conn.send_resp(conn, status, "{}")
+
+        {"POST", "/synthesize"} ->
+          send(test, {:synthesize, conn.method, conn.request_path})
+
+          conn
+          |> Plug.Conn.put_resp_content_type("application/octet-stream")
+          |> Plug.Conn.send_resp(200, audio)
+      end
+    end
+  end
+
+  # A service that keeps the request for as long as the test lets it, so that the
+  # call can be asked something while its provider is being checked (VOICE-12).
+  defp slow_service do
+    test = self()
+
+    fn conn ->
+      send(test, {:checking, self()})
+
+      receive do
+        :go -> Plug.Conn.send_resp(conn, 200, "{}")
+      after
+        5_000 -> Plug.Conn.send_resp(conn, 200, "{}")
+      end
+    end
+  end
+
+  defp wav(pcm, rate \\ 22_050) do
+    <<"RIFF", 36 + byte_size(pcm)::little-32, "WAVE", "fmt ", 16::little-32, 1::little-16,
+      1::little-16, rate::little-32, rate * 4::little-32, 4::little-16, 16::little-16, "data",
+      byte_size(pcm)::little-32>> <> pcm
+  end
+
+  defp tone(ms, rate \\ 22_050) do
+    count = div(rate * ms, 1000)
+
+    for n <- 0..(count - 1), into: <<>> do
+      <<round(9_000 * :math.sin(2 * :math.pi() * 1_000 * n / rate))::signed-little-16>>
     end
   end
 

@@ -21,6 +21,7 @@ defmodule VoiceAssistant.Call do
     Audio,
     CallLog,
     Echo,
+    Lab,
     Pipeline,
     Providers,
     Recording,
@@ -31,6 +32,7 @@ defmodule VoiceAssistant.Call do
   }
 
   alias VoiceAssistant.Speech.STT
+  alias VoiceAssistant.Speech.TTS
 
   @registry VoiceAssistant.CallRegistry
   @supervisor VoiceAssistant.CallSupervisor
@@ -86,6 +88,26 @@ defmodule VoiceAssistant.Call do
     :exit, _ -> nil
   end
 
+  @doc """
+  Points a running call's synthesis stage at another provider, model or voice
+  (VOICE-1).
+
+  The choice is a vendor, a model and — for synthesis — a voice, exactly as a lab
+  page names them (`specs/lab.md`, LAB-7). It is settled before it is taken: a
+  choice configuration does not offer is refused with the message saying so
+  (VOICE-3), and so is a provider that cannot be opened (VOICE-4); either way the
+  call goes on speaking with the voice it had. What comes back is what can be
+  said about it — the voice the call now speaks with, or the reason it did not
+  change — and never a raise, since the caller is a turn that has to go on
+  (VOICE-7).
+  """
+  @spec choose_voice(GenServer.server(), map() | keyword()) ::
+          {:ok, String.t()} | {:error, String.t()}
+  def choose_voice(call, choice) when is_binary(call) or is_atom(call),
+    do: GenServer.call(via(call), {:choose_voice, choice}, :infinity)
+
+  def choose_voice(call, choice), do: GenServer.call(call, {:choose_voice, choice}, :infinity)
+
   @impl true
   def init(opts) do
     # What the call belongs to (SESS-8, SESS-10, SESS-11): an id continues that
@@ -119,8 +141,11 @@ defmodule VoiceAssistant.Call do
 
     # The grant is read here and nowhere else: what this call offers the model is
     # what the user had granted when it started, for the whole of the call
-    # (TOOL-1, TOOL-2).
-    tool_settings = Tools.settings(Keyword.get(opts, :tools, []))
+    # (TOOL-1, TOOL-2). The call's own process is with them, so a tool that acts
+    # on the call it runs for can reach it: pointing this call at another voice
+    # is the model's tool call and this call's own change (VOICE-6).
+    tool_settings =
+      Tools.settings(Keyword.get(opts, :tools, [])) |> Keyword.put(:call, self())
 
     # What the session said before this call: the context every turn of this
     # call is asked with, read once, when the call starts (SESS-10, CONV-4,
@@ -159,6 +184,10 @@ defmodule VoiceAssistant.Call do
       llm_settings: llm,
       tts_provider: Keyword.get(tts, :provider),
       tts_settings: tts,
+      # What the caller gave the stage — a lab page's choice, a test's own plug —
+      # as it was given, since a switch is merged over the provider it names and
+      # not over the one the call started with (VOICE-3, PROV-14).
+      tts_given: Keyword.get(opts, :tts, []),
       tool_settings: tool_settings,
       # The session's turns before this call, and the lines of the turn this
       # call is in: what the next turn's context is built from (CONV-4, CONV-7).
@@ -210,6 +239,20 @@ defmodule VoiceAssistant.Call do
 
   def handle_call(:session, _from, state), do: {:reply, state.session, state}
 
+  # VOICE-1, VOICE-12: the switch is settled off this process — opening the
+  # provider asks a vendor for its key or a service on this machine whether it is
+  # there — so the audio path goes on while it is checked, and the call answers
+  # once it is.
+  def handle_call({:choose_voice, choice}, from, state) do
+    if :tts in state.stages do
+      {:noreply, check_voice(state, from, choice)}
+    else
+      # VOICE-11: a call with no synthesis stage has no voice to change, and says
+      # so rather than pretending it did.
+      {:reply, {:error, "this call runs no synthesis stage, so it has no voice to change"}, state}
+    end
+  end
+
   @impl true
   def handle_cast({:audio, frame}, state), do: {:noreply, frame(state, frame)}
 
@@ -252,6 +295,15 @@ defmodule VoiceAssistant.Call do
   def handle_info({:utterance_audio, _ref, _frame}, state), do: {:noreply, state}
   def handle_info({:utterance_done, _ref}, state), do: {:noreply, state}
   def handle_info({:utterance_reply, _ref, _event}, state), do: {:noreply, state}
+
+  # What the check found (VOICE-3, VOICE-4): the switch is taken here, on the
+  # call's own process, and the caller that asked for it is answered with what
+  # the assistant can say about it.
+  def handle_info({:voice_settled, from, result}, state) do
+    {answer, state} = voice_settled(state, result)
+    GenServer.reply(from, answer)
+    {:noreply, state}
+  end
 
   def handle_info(:idle_timeout, state) do
     if state.state == :idle do
@@ -1163,6 +1215,106 @@ defmodule VoiceAssistant.Call do
       audio: %{output: %{from: from, to: from + bytes}}
     })
     |> Map.put(:clause_to, from + bytes)
+  end
+
+  # VOICE-3, VOICE-12: the switch is settled before it is taken — the choice
+  # configuration offers for synthesis (LAB-7), and the provider opened once, so
+  # that a voice this call cannot speak with is refused here rather than at the
+  # clause after it. It runs in a process of its own: opening a stage asks a
+  # vendor for its key or a service on this machine whether it is there, and
+  # nothing of the call's audio path waits for that (LAT-1).
+  defp check_voice(state, from, choice) do
+    call = self()
+    given = state.tts_given
+
+    {:ok, _pid} =
+      Task.start(fn -> send(call, {:voice_settled, from, settle_voice(choice, given)}) end)
+
+    state
+  end
+
+  defp settle_voice(choice, given) do
+    case Lab.stage_choice(:tts, choice) do
+      {:ok, settings} when settings != nil -> open_voice(settings, vendor_name(choice), given)
+      {:ok, nil} -> {:error, "no voice was named: name a vendor and its model"}
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  # VOICE-4: the opening is the check — a stage that opened is one this call can
+  # speak with, and one that did not is refused with its provider's own message.
+  # The probe is no clause's stage, so it is closed at once and nothing is asked
+  # of it.
+  defp open_voice(choice, vendor, given) do
+    settings = switched_settings(choice, given)
+
+    case TTS.open(settings[:provider], self(), make_ref(), settings) do
+      {:ok, stream} ->
+        TTS.close(stream)
+        {:ok, vendor, settings}
+
+      {:error, message} ->
+        {:error, message}
+    end
+  end
+
+  # The settings a switch gives the stage: the choice's provider, model and
+  # voice, under that provider's own defaults and over what the caller gave the
+  # call that is no vendor's own — a test's in-process plug (PROV-14, HARNESS-5).
+  # The vendor the call started with is not among them: its address, its key, its
+  # model and its voice reach no other, and the provider the switch names brings
+  # its own, or is the configured one and is given its configuration as it stands.
+  defp switched_settings(choice, given) do
+    given = Keyword.drop(given, [:provider, :model, :voice, :api_key, :url])
+
+    :tts
+    |> Providers.settings(choice[:provider])
+    |> Keyword.merge(given)
+    |> Keyword.merge(choice)
+  end
+
+  # The vendor as the choice named it, which `Lab.stage_choice/2` has just found
+  # in what configuration offers — so it is a name and not a module to read out
+  # (VOICE-9).
+  defp vendor_name(choice) when is_map(choice),
+    do: Map.get(choice, "vendor") || Map.get(choice, :vendor)
+
+  defp vendor_name(choice) when is_list(choice), do: choice |> Map.new() |> vendor_name()
+  defp vendor_name(_choice), do: nil
+
+  # VOICE-1, VOICE-2, VOICE-9: the switch is taken — the call's stage from here
+  # on, the reply in flight handing its own stage the same one, and the line that
+  # names it.
+  defp voice_settled(state, {:ok, vendor, settings}) do
+    state = %{state | tts_settings: settings, tts_provider: settings[:provider]}
+
+    # A reply already speaking is told, so that its next clause is the new
+    # voice's; the clause in flight finishes with the one before it (VOICE-2).
+    if state.utterance_pid, do: Utterance.voice(state.utterance_pid, settings)
+
+    text = voice_text(vendor, settings)
+    state = log(state, "tts", "voice", text, stage_figures(:tts, state))
+
+    {{:ok, "Now " <> text <> "."}, state}
+  end
+
+  # VOICE-4, VOICE-10: nothing changed, and the call says why — the provider it
+  # had is the one it goes on speaking with, and the line is an error's because
+  # the switch did not happen.
+  defp voice_settled(state, {:error, message}) do
+    state =
+      log(state, "tts", "error", "voice not changed: #{message}", stage_figures(:tts, state))
+
+    {{:error, message}, state}
+  end
+
+  defp voice_text(vendor, settings) do
+    name =
+      if settings[:voice] in [nil, settings[:model]],
+        do: to_string(settings[:model]),
+        else: "#{settings[:model]}, voice #{settings[:voice]}"
+
+    "speaking with #{vendor}: #{name}"
   end
 
   # The provider, the model and — for synthesis — the voice a stage is running

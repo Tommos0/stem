@@ -49,6 +49,17 @@ defmodule VoiceAssistant.Speech.TTS.Stream do
   @spec stop(t()) :: :ok
   def stop(stream), do: GenServer.cast(stream, :stop)
 
+  @doc """
+  Points the stage at another provider, model or voice (VOICE-2).
+
+  The clause in flight is the one before the switch: it is not asked for again,
+  and it finishes with the provider it was asked of. The next clause taken from
+  the queue is asked of this one, with these settings.
+  """
+  @spec set_voice(t(), module(), keyword()) :: :ok
+  def set_voice(stream, provider, settings),
+    do: GenServer.cast(stream, {:voice, provider, settings})
+
   ## server
 
   @impl true
@@ -67,7 +78,15 @@ defmodule VoiceAssistant.Speech.TTS.Stream do
       text: nil,
       audio: <<>>,
       finished?: false,
-      closed?: false
+      closed?: false,
+      # The framing is the transport's own and does not change with the voice, so
+      # it is taken once, from the settings the stage was opened with: a clause
+      # in flight keeps the framing it started with (XPORT-2).
+      frame_bytes:
+        Audio.frame_bytes(
+          Keyword.get(settings, :sample_rate, 16_000),
+          Keyword.get(settings, :chunk_ms, 20)
+        )
     }
 
     {:ok, state}
@@ -83,6 +102,12 @@ defmodule VoiceAssistant.Speech.TTS.Stream do
 
   # A clause given after the reply is over is not one to speak.
   def handle_cast({:say, _text}, state), do: {:noreply, state}
+
+  # VOICE-2: the clauses after this one are asked of the provider the call was
+  # switched to. The one in flight is the one before the switch, so nothing of it
+  # is asked for again, and the framing it started with stays the stage's own.
+  def handle_cast({:voice, provider, settings}, state),
+    do: {:noreply, %{state | provider: provider, settings: settings}}
 
   # Closing takes no more clauses, and lets the ones already taken finish.
   def handle_cast(:close, state), do: next(%{state | closed?: true})
@@ -121,10 +146,8 @@ defmodule VoiceAssistant.Speech.TTS.Stream do
   # before the frame after it. That is what makes a cancelled reply go quiet
   # mid-clause instead of at the end of one (PIPE-6, LAT-2).
   def handle_info(:chunk, %{text: text} = state) when is_binary(text) do
-    bytes = Audio.frame_bytes(sample_rate(state), Keyword.get(state.settings, :chunk_ms, 20))
-
     case state.audio do
-      <<frame::binary-size(bytes), rest::binary>> ->
+      <<frame::binary-size(state.frame_bytes), rest::binary>> ->
         send(state.owner, {state.tag, {:audio, frame}})
         {:noreply, %{state | audio: rest} |> chunk()}
 
@@ -251,8 +274,4 @@ defmodule VoiceAssistant.Speech.TTS.Stream do
 
     %{state | request: nil}
   end
-
-  # The rate the transport writes (XPORT-3), which is the rate a provider
-  # answers at: it is the provider that resamples what its vendor said.
-  defp sample_rate(state), do: Keyword.get(state.settings, :sample_rate, 16_000)
 end

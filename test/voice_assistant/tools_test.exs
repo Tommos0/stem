@@ -55,6 +55,40 @@ defmodule VoiceAssistant.ToolsTest do
     refute_receive {:fake_llm, {:tools, _tools}}, 300
   end
 
+  # VOICE-8: the tool that changes a call's voice is one of the build's, and it
+  # is offered because the grant covers it — so a call whose grant covers the
+  # clock alone is offered no voice to choose, and a model that asks for one
+  # anyway is answered as unavailable.
+  test "the voice's tool is offered by the grant that covers it, and by no other (VOICE-8)" do
+    offered = Tools.offered(Tools.settings())
+
+    assert "choose_voice" in Enum.map(offered, & &1["function"]["name"])
+
+    clock_only = Tools.offered(Tools.settings(granted: ["clock:read"]))
+    refute "choose_voice" in Enum.map(clock_only, & &1["function"]["name"])
+
+    # And a call granted the clock alone answers a request for it as
+    # unavailable, without running it (TOOL-3).
+    {id, _pid} =
+      start_call(
+        tools: [granted: ["clock:read"], notify: self()],
+        llm: [
+          deltas: [],
+          tool_call: %{id: "call_1", name: "choose_voice", arguments: "{}"},
+          stop_reason: :tool_calls,
+          then_deltas: ["I cannot change my voice."],
+          notify: self()
+        ]
+      )
+
+    Call.text(id, "speak Dutch")
+
+    assert_receive {:fake_llm, {:request, _first, _task}}, 2_000
+    assert_receive {:fake_llm, {:request, messages, _task}}, 2_000
+    assert %{role: "tool", content: content} = List.last(messages)
+    assert content =~ "not available"
+  end
+
   test "a tool that was not offered is answered as unavailable, and is never run (TOOL-3)" do
     {id, _pid} =
       start_call(

@@ -183,6 +183,20 @@ defmodule VoiceAssistant.Lab do
     end
   end
 
+  @doc """
+  The settings one stage's choice gives it, for a caller that names the stage
+  itself (VOICE-3).
+
+  A lab page names the stages it runs and the choices are the page's (LAB-7); a
+  running call pointed at another voice has no page and names the stage it is
+  switching, so the choice is validated as the `:tts` one it is: a vendor, a
+  model and a voice that configuration offers, or the message saying which of
+  them it does not (LAB-8).
+  """
+  @spec stage_choice(atom(), map() | keyword() | nil) ::
+          {:ok, keyword() | nil} | {:error, String.t()}
+  def stage_choice(stage, choice) when stage in @stages, do: choice_for(stage, choice)
+
   ## the pages
 
   defp page_map(%{id: id} = page) do

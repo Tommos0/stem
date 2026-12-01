@@ -58,6 +58,16 @@ defmodule VoiceAssistant.Utterance do
   """
   def ask(utterance, transcript), do: GenServer.cast(utterance, {:transcript, transcript})
 
+  @doc """
+  Points this reply's synthesis stage at another voice (VOICE-2).
+
+  The clause in flight is the one before the switch and is not asked for again;
+  the ones after it are spoken by the voice this names. A reply that has not
+  opened its stage yet opens it with these settings.
+  """
+  @spec voice(pid(), keyword()) :: :ok
+  def voice(utterance, settings), do: GenServer.cast(utterance, {:voice, settings})
+
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
@@ -124,6 +134,14 @@ defmodule VoiceAssistant.Utterance do
 
   def handle_cast({:transcript, transcript}, state),
     do: reply(%{state | transcript: transcript}, :reply)
+
+  # VOICE-2: the stage a reply already has is given the new voice, and a stage it
+  # has yet to open opens with it. Nothing else of the reply changes: it goes on
+  # being cut into clauses and spoken.
+  def handle_cast({:voice, settings}, state) do
+    if state.tts, do: TTS.set_voice(state.tts, settings[:provider], settings)
+    {:noreply, %{state | tts_settings: settings}}
+  end
 
   ## the reply
 

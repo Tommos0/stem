@@ -82,6 +82,16 @@ defmodule VoiceAssistant.Speech.TTS do
   def close(stream), do: Stream.close(stream)
 
   @doc """
+  Points an open stage at another provider, model or voice (VOICE-2).
+
+  A call's voice changes while its reply is being spoken: the clause in flight
+  finishes with the provider it was asked of and the clauses after it are asked
+  of this one, so nothing is asked for twice and nothing is restarted.
+  """
+  @spec set_voice(Stream.t(), module(), keyword()) :: :ok
+  def set_voice(stream, provider, settings), do: Stream.set_voice(stream, provider, settings)
+
+  @doc """
   Stops a stage without waiting for the clause in flight: what a cancelled reply
   does, so that nothing is left to be read later and the vendor is not billed
   for the rest of it (PIPE-6).
