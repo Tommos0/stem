@@ -105,19 +105,21 @@ the model was asked with and each stage's measured time — under
 call: a word the recogniser never heard, a clause cut too short, a prompt to
 revisit.
 
-Speech to text needs a key, and a key is environment rather than code: it is read
-in `config/runtime.exs` at boot, so a server that is already running does not see
-a later change.
+Speech to text and the voice are the local speech service's parakeet and local
+voices, which need no key at all (`specs/sherpa.md`, PROV-15) — start the service
+as below and the one key a call needs is the model's. A key is environment rather
+than code: it is read in `config/runtime.exs` at boot, so a server that is
+already running does not see a later change.
 
 ```sh
-GROQ_API_KEY=… mix phx.server
+OPENROUTER_API_KEY=… mix phx.server
 ```
 
-The variable is named for the vendor — `GROQ_API_KEY` for speech to text today,
-and `OPENROUTER_API_KEY` and `OPENAI_API_KEY` for the model and synthesis when
-phase 4 lands. Nothing loads a `.env` file, no key is ever committed, and without
-one the stage fails its utterance with a message naming it while the call carries
-on.
+The variable is named for the vendor — `OPENROUTER_API_KEY` for the model,
+`GROQ_API_KEY` for speech in and out once a stage is pointed back at that vendor
+(`config/runtime.exs`). Nothing loads a `.env` file, no key is ever committed,
+and without one the stage fails its utterance with a message naming it while the
+call carries on.
 
 ### A local voice, with no vendor and no key
 

@@ -31,9 +31,14 @@ end
 # Which vendor and model a stage uses is configuration (PROV-6); a key is
 # environment and never code, and without one the stage fails its utterance
 # with a message naming it rather than crashing (PROV-7).
-config :voice_assistant, :stt,
-  provider: VoiceAssistant.Speech.STT.Groq,
-  api_key: System.get_env("GROQ_API_KEY")
+#
+# Speech to text is the local service's parakeet transducer (PROV-15), which
+# reads no key and is handed no proxy (PROV-13): nothing about it is environment
+# beyond SHERPA_URL below. The model, the address and the pacing of a hypothesis
+# are the provider's own defaults (SHERPA-6, SHERPA-7); point the stage at
+# `VoiceAssistant.Speech.STT.Groq` and add `api_key: System.get_env("GROQ_API_KEY")`
+# to have a vendor transcribe instead.
+config :voice_assistant, :stt, provider: VoiceAssistant.Speech.STT.Sherpa
 
 # The model is configured the same way, and the environment names it when it has
 # a preference (OPENROUTER_MODEL); without one the provider's own default
@@ -49,11 +54,12 @@ config :voice_assistant,
 
 # Synthesis is configured the same way, with the voice it speaks in: which
 # vendor, which model and which voice a stage uses is configuration (PROV-6).
-config :voice_assistant, :tts,
-  provider: VoiceAssistant.Speech.TTS.Groq,
-  model: "canopylabs/orpheus-v1-english",
-  voice: "autumn",
-  api_key: System.get_env("GROQ_API_KEY")
+# It is the local service's voices by default too (PROV-15), and with no `:voice`
+# named the service speaks in its own (SHERPA-4) — the voice this machine has is
+# environment (`SHERPA_VOICES`, and what the lab offers), not code. Point the
+# stage at `VoiceAssistant.Speech.TTS.Groq` with its model, voice and key
+# (`GROQ_API_KEY`) to have a vendor speak instead.
+config :voice_assistant, :tts, provider: VoiceAssistant.Speech.TTS.Sherpa
 
 # The local voice (PIPER-7): where the Piper service runs, which is environment
 # and not code, as a key is. Nothing else about it is configuration — it has no

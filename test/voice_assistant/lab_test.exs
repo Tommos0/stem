@@ -205,8 +205,8 @@ defmodule VoiceAssistant.LabTest do
     assert Lab.pickable(:llm) == []
   end
 
-  # LAB-7: the tree's own configuration offers a vendor per stage, and it is the
-  # vendor the stage is pointed at — which is the one a page preselects.
+  # LAB-7: the tree's own configuration offers a vendor per stage, and the vendor
+  # the stage is pointed at — the one a page preselects — is among them.
   test "the tree's own :lab configuration offers a vendor per stage (LAB-7)", %{
     original: original
   } do
@@ -223,7 +223,7 @@ defmodule VoiceAssistant.LabTest do
              vendors.stt
 
     assert "whisper-large-v3-turbo" in stt_models
-    assert hd(vendors.stt).provider == original.providers.stt
+    assert original.providers.stt in Enum.map(vendors.stt, & &1.provider)
 
     # SHERPA-15: the local recogniser is offered beside the vendor, as the
     # parakeet transducer the stage is configured with.
@@ -239,7 +239,7 @@ defmodule VoiceAssistant.LabTest do
              vendors.llm
 
     assert "openai/gpt-4o-mini" in llm_models
-    assert hd(vendors.llm).provider == original.providers.llm
+    assert original.providers.llm in Enum.map(vendors.llm, & &1.provider)
 
     assert [
              %{
@@ -265,7 +265,7 @@ defmodule VoiceAssistant.LabTest do
 
     assert "canopylabs/orpheus-v1-english" in tts_models
     assert "autumn" in voices
-    assert hd(vendors.tts).provider == original.providers.tts
+    assert original.providers.tts in Enum.map(vendors.tts, & &1.provider)
 
     # The local voice is offered beside the vendor rather than instead of it
     # (PIPER-9), and piper's voice is its model file, so the two pickers are

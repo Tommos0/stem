@@ -64,15 +64,32 @@ for 66 to 82 characters. The tripwire is doing its job and the utterance still
 completes. A machine that runs only local voices may raise its share
 deliberately, in a change that says so here.
 
+The shipped default is that case: the tree points `:stt` and `:tts` at the
+service (PROV-15), so a normal call listens with parakeet and speaks with a local
+voice, and a clause of a normal reply costs it 426 to 542 ms. `:tts_budget_ms` is
+therefore 600 here — raised in the change that made the local voice the default,
+which is what this section asks of a machine that has settled on one. 600 holds a
+whole clause of a clause's length with headroom and still trips on the first
+clause after the service starts, 1.3 to 3.1 s, which is the case the tripwire is
+for. What the default spends is LAT-1's first clause — about 550 ms at
+`:clause_max_chars` 80 warm, and the cold start above — and not LAT-3, which the
+local voices measured at 25 to 35 ms over the runs taken.
+
 ## Configuration
 
 Each budget is configuration with its default named here, so a slower machine
 can raise one deliberately, with the spec updated in the same change:
 
-- `:stt_budget_ms` (450), `:llm_budget_ms` (750), `:tts_budget_ms` (300) —
-  per-stage, for LAT-4: the three are LAT-1's 1500 ms divided between the stages
-  that spend it, so a stage over its own share is the one that broke the path's
-  budget. They are tripwires and not targets — a stage over its share is logged
+- `:stt_budget_ms` (450), `:llm_budget_ms` (750), `:tts_budget_ms` (600) —
+  per-stage, for LAT-4: each is sized on what its stage costs on a live call —
+  the recogniser's 150 to 250 ms, the model's 760 to 960 ms first token, and one
+  whole clause of synthesis, 426 to 542 ms measured on this machine for 66 to 82
+  characters — so a stage over its own share is the one that broke the path's
+  budget. Synthesis is the share that is no longer LAT-1's 1500 ms divided three
+  ways: a local voice answers a clause whole, and 300 ms would report every
+  clause of a normal reply (PROV-15). LAT-1 is measured over the whole path, and
+  these are tripwires rather than a division that has to add up. They are
+  tripwires and not targets — a stage over its share is logged
   and the utterance still completes — and a call whose vendor is slower than
   its share says so every time it is.
 - `:first_audio_p95_ms` (1500) — LAT-1

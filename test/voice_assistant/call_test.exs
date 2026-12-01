@@ -31,9 +31,9 @@ defmodule VoiceAssistant.CallTest do
   # PROV-14: a stage the call is handed another provider for is that provider's
   # own stage — its own address and none of the configured vendor's key — which
   # is what a lab page's choice of the local voice does (`specs/lab.md`, LAB-7).
-  # The tree's own configuration is a vendor (PROV-6), so piper is another
-  # provider than the configured one; no stage is opened here, since what is
-  # asserted is the settings the call started its stage with.
+  # The tree's own configuration is the local service's voice (PROV-15), so
+  # piper is another provider than the configured one; no stage is opened here,
+  # since what is asserted is the settings the call started its stage with.
   test "a stage handed another provider starts from that provider's defaults (PROV-14)" do
     refute Providers.settings(:tts)[:provider] == Piper
 

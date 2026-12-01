@@ -5,9 +5,9 @@
     <p class="mt-2 text-sm leading-6 text-base-content/70">
       Speak, and your words are transcribed while you speak, answered by the model,
       and spoken back. The reply is cut into clauses, so its first audio starts
-      before the model has finished the sentence it is writing. It needs two keys in
-      the server's environment: <code>GROQ_API_KEY</code> for speech to text and the
-      voice, and <code>OPENROUTER_API_KEY</code> for the model.
+      before the model has finished the sentence it is writing. It listens and
+      speaks through the local speech service, so the one key it needs in the
+      server's environment is <code>OPENROUTER_API_KEY</code>, for the model.
     </p>
 
     <div id="sessions" class="mt-8">

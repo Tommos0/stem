@@ -141,15 +141,16 @@ config :voice_assistant, :voice,
   # against OpenRouter, its first token came 763 to 964 ms after the request.
   # That is the number the line exists to report.
   #
-  # The synthesis share is sized on a vendor's first frame (~260 ms). A clause
-  # answered whole — Piper, or the speech service — is counted when its last
-  # frame arrives, at 426 to 542 ms for 66 to 82 characters, so a call speaking
-  # with a local voice logs a violation per clause. That is the tripwire
-  # working: keep it, or raise this share on a machine that runs local voices
-  # only, in a change that says so in `specs/latency.md`.
+  # The synthesis share is sized on a clause answered whole, because a local
+  # voice is what `:tts` is pointed at (PROV-15): 426 to 542 ms for 66 to 82
+  # characters on this machine, counted when the clause's last frame arrives, so
+  # 600 is one clause with headroom. It still trips on the first clause after a
+  # service starts (1.3 to 3.1 s), which is what the tripwire is for. Sized for a
+  # vendor's first frame (~260 ms) it would report every clause of a normal
+  # reply; `specs/latency.md` says why it is 600 and not 300.
   stt_budget_ms: 450,
   llm_budget_ms: 750,
-  tts_budget_ms: 300
+  tts_budget_ms: 600
 
 # The tools a call offers the model, and the grant that decides which (TOOL-1,
 # TOOL-2). The grant is the authorisation — nothing is approved per call on the

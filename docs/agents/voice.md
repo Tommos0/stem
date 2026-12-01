@@ -37,10 +37,13 @@ frames is 25–35 ms for both local voices at clauses of 14 to 237 characters �
 `LAT-3`'s 500 ms. What the local voice spends is `LAT-1`'s first clause —
 bounded by `:clause_max_chars` and its own rate, about 550 ms at 80 characters —
 and its cold start, 1.3 to 3.1 s for the first clause after a service starts
-while it loads its model. It also trips `LAT-4` on every clause of a normal
-length (426–542 ms against a `:tts_budget_ms` of 300), which is the tripwire
-working. A call may be given the local voice; what has to be arranged is the
-warm-up (`specs/piper.md`, LAT-8, and phase 9 of `specs/plans/build-order.md`).
+while it loads its model. `:tts_budget_ms` was 300, sized on a vendor's first
+frame, which reported every clause of a normal length (426–542 ms); it is 600
+since the local voice became the default (`PROV-15`), so the tripwire now
+reports the cold start and a clause past `:clause_max_chars` rather than every
+clause. A call is given the local voice by default; what has to be arranged is
+the warm-up (`specs/piper.md`, LAT-8, and phase 9 of
+`specs/plans/build-order.md`).
 
 Topic notes for the audio path. The requirements are in `specs/pipeline.md`,
 `specs/latency.md`, `specs/turn-taking.md` and `specs/transport.md`; this is the

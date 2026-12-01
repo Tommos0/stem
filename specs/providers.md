@@ -57,6 +57,14 @@ thing all of them actually have in common.
   with no key at all. The stage's provider-neutral `:options` still apply to it,
   and a stage pointed at the provider it is configured with keeps its
   configuration as it stands.
+- **PROV-15** The tree ships speech to text pointed at the local speech
+  service's recogniser (parakeet) and text to speech at the service's voices,
+  and names those same two providers when configuration names none, so a call
+  needs no key for speech in or out (`specs/sherpa.md`, SHERPA-7, SHERPA-4;
+  PROV-13). A vendor is a configuration change away (PROV-6) and the lab still
+  offers both (LAB-7). A machine that has not installed the service fails those
+  two stages rather than a call crashing: the stage names itself in an error
+  (SHERPA-13), and synthesis says the address it reached for (SHERPA-5).
 
 ## Configuration
 
@@ -70,6 +78,10 @@ without touching another:
 - `:llm` — `provider:`, `model:`, `api_key:`, `url:`
 - `:tts` — `provider:`, `model:`, `voice:`, `api_key:`, `url:`
 
+The shipped value of each is the local speech service for `:stt` and `:tts` and
+the OpenRouter vendor for `:llm` (PROV-15), with the stage's provider supplying
+the rest.
+
 Built in: `VoiceAssistant.Speech.STT.Groq`, `…Chat.LLM.OpenRouter` and
 `…Speech.TTS.Groq`. Each of them speaks a vendor's HTTP API and nothing more,
 so a stage can be pointed at another vendor of the same shape — OpenAI's
@@ -78,6 +90,10 @@ reaches a stage from the
 environment through `config/runtime.exs`; it is never written into the tree, and
 its variable is named for the vendor — `GROQ_API_KEY` for Groq — so the stage and
 its vendor read the same in configuration and in the environment.
+
+What the tree ships pointed at a vendor is the model alone: speech in and speech
+out are the local service's recogniser and voices (PROV-15), which read no key
+(PROV-13), so a stage that wants a key is a stage somebody pointed at a vendor.
 
 A stage can also be pointed at a service on this machine, which has no vendor and
 no key: `specs/piper.md` (PIPER) configures it with the address to reach it at
@@ -146,7 +162,7 @@ every stage fails on name resolution.
 
 ## Tests
 
-- `test/voice_assistant/providers_test.exs` (PROV-1, PROV-6, PROV-7, PROV-10, PROV-14) — each stage's provider comes from configuration and the call's own modules name no vendor; a key comes from the stage's options or its configuration, and a missing one is reported by name rather than raised; a stage pointed at a provider other than its configured one takes that provider's own defaults — a local service's address rather than the configured vendor's, and none of that vendor's key — while the stage's `:options` still apply and a stage pointed at the provider it is configured with keeps its configuration; the proxy the environment names becomes the request options the HTTP client takes, and a value that is not a URL is no proxy rather than a crash.
+- `test/voice_assistant/providers_test.exs` (PROV-1, PROV-6, PROV-7, PROV-10, PROV-14, PROV-15) — each stage's provider comes from configuration and the call's own modules name no vendor; a key comes from the stage's options or its configuration, and a missing one is reported by name rather than raised; a stage pointed at a provider other than its configured one takes that provider's own defaults — a local service's address rather than the configured vendor's, and none of that vendor's key — while the stage's `:options` still apply and a stage pointed at the provider it is configured with keeps its configuration; the proxy the environment names becomes the request options the HTTP client takes, and a value that is not a URL is no proxy rather than a crash.
 - `test/voice_assistant/speech/stt_test.exs` (PROV-2, PROV-3, PROV-9, PROV-11) — a stage is opened, fed audio and sends hypotheses before the speech ends, and a final on close of speech; it asks its vendor on `:partial_interval_ms` and waits for an answer rather than asking again for each hypothesis it has emitted; a partial carries only what successive hypotheses agree on, so a vendor that revises an earlier word does not take back a transcript already read, while the final is that vendor's own transcription; closing it abandons the stream with no further events; a provider's failure or malformed hypothesis arrives as an event and never as a crash.
 - `test/voice_assistant/speech/stt/groq_test.exs` (PROV-7, PROV-8, PROV-9) — the request built against an in-process `Plug`: the WAV the audio is wrapped in, the model and the bearer key, and the transcript parsed out of the response; a missing key, an HTTP error and an unexpected payload each come back as an error.
 - `test/voice_assistant/call_test.exs` (PROV-3, PROV-14) — the call opens the configured stage and passes the hypotheses and the final it emits to the socket; and a stage the call is handed another provider for is started with that provider's own settings, so a choice of another vendor reaches it at its own address and with none of the configured vendor's key.

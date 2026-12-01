@@ -19,8 +19,8 @@ it arrives, that cost lands on LAT-1's first clause and not on LAT-3's gap
 between clauses (`specs/latency.md`); measured on this machine one clause of 14 to
 237 characters costs 0.17 to 1.65 s warm and 1.3 to 3.1 s for the first one after
 the service starts. Which stage of which call is given it is therefore a
-measurement (LAT-8), and a call's `:tts` stage may be pointed at it (the decision
-in `specs/plans/build-order.md`, phase 9).
+measurement (LAT-8): it is what the tree ships `:stt` and `:tts` pointed at
+(PROV-15), and `specs/latency.md` says what that spends.
 
 ## Requirements
 
@@ -83,12 +83,14 @@ in `specs/plans/build-order.md`, phase 9).
 
 - `:sherpa` — `url` (`SHERPA_URL`, `http://127.0.0.1:5001`), the address the
   service listens on and the default each provider's own `:url` points at.
-- `:tts` — `provider: VoiceAssistant.Speech.TTS.Sherpa`, `url`, `voice` (nil: the
+- `:tts` (the shipped default for the stage, PROV-15) —
+  `provider: VoiceAssistant.Speech.TTS.Sherpa`, `url`, `voice` (nil: the
   service's own), `speed` (nil: the voice's own), `speaker` (nil: the voice's
   own), `timeout_ms` (10_000, as the other providers'), `plug:` (nil); the
   stream's own `chunk_ms` (20) frames the audio as the socket writes it
   (XPORT-2). There is no `:api_key`, and none is read (SHERPA-8).
-- `:stt` — `provider: VoiceAssistant.Speech.STT.Sherpa`, `url`, `model`
+- `:stt` (the shipped default for the stage, PROV-15) —
+  `provider: VoiceAssistant.Speech.STT.Sherpa`, `url`, `model`
   (`sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`), `partial_interval_ms` (500),
   `min_audio_ms` (200), `timeout_ms` (10_000), `plug:` (nil); no key.
 - `:vad` — `provider: VoiceAssistant.VAD.Silero`, `url`, `speech_threshold`
@@ -102,6 +104,10 @@ in `specs/plans/build-order.md`, phase 9).
   installed and where its models live are environment and not code, as a key is
   (PROV-6). A voice the service does not have is a page whose call fails on the
   service's own answer rather than a picker that cannot offer it.
+- The tree points those two stages at these providers (PROV-15), so a machine
+  that runs the service needs no key for speech in or out; a vendor is a
+  configuration change away (PROV-6) and is what the lab still offers beside it
+  (SHERPA-15).
 - The pinned dependencies are the service's own
   (`deploy/sherpa/requirements.txt`): `sherpa_onnx` for synthesis and
   recognition, and `onnxruntime` with `numpy` for the detector's scores.

@@ -169,6 +169,11 @@ is fast and whose machine has warmed its service, and the wrong one for a call
 that must meet LAT-1 at p95 with a slow model; a vendor's first frame is about
 260 ms, and a shorter `:clause_max_chars` is the other way to buy it back.
 
+Made the default since: `:stt` and `:tts` are shipped pointed at the service
+(`PROV-15`), and `:tts_budget_ms` was raised from 300 to 600 for it, in a change
+that says so in `specs/latency.md`. What the local voice spends is still LAT-1's
+first clause, so the trade above is the one a call makes by default now.
+
 ## Open decisions for the user
 
 - The transport: WebSocket + PCM for v1, WebRTC later (`XPORT`, out of scope).

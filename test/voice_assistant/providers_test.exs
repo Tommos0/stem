@@ -19,9 +19,33 @@ defmodule VoiceAssistant.ProvidersTest do
     %{original: original}
   end
 
+  # PROV-15: what the tree ships pointed at speech in and speech out is the local
+  # speech service, which reads no key (PROV-13), so a call needs none for
+  # either; the model is the only stage pointed at a vendor.
+  test "the tree ships speech in and out on the local service (PROV-15)" do
+    assert Providers.provider(:stt) == VoiceAssistant.Speech.STT.Sherpa
+    assert Providers.provider(:tts) == VoiceAssistant.Speech.TTS.Sherpa
+    assert Providers.provider(:llm) == VoiceAssistant.Chat.LLM.OpenRouter
+
+    for stage <- [:stt, :tts] do
+      refute Keyword.has_key?(Providers.settings(stage), :api_key)
+      assert {:error, message} = Providers.key(stage)
+      assert message =~ "has no key"
+    end
+
+    # The recogniser is the parakeet transducer the service loads, paced by the
+    # stage's own defaults (SHERPA-6, SHERPA-7); the voice is the service's own
+    # until one is named (SHERPA-4); and both stages reach the service at the
+    # address `:sherpa` gives (SHERPA-2).
+    assert Providers.settings(:stt)[:model] == "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+    assert Providers.settings(:stt)[:partial_interval_ms] == 500
+    assert Providers.settings(:tts)[:voice] == nil
+    assert Providers.settings(:stt)[:url] == Providers.settings(:tts)[:url]
+    assert Providers.settings(:stt)[:url] == VoiceAssistant.Speech.STT.Sherpa.defaults()[:url]
+  end
+
   test "a stage's provider is configuration, and its own defaults are under it (PROV-6)" do
-    assert Providers.provider(:stt) == Groq
-    assert Providers.settings(:stt)[:model] == "whisper-large-v3-turbo"
+    assert Providers.provider(:stt) == VoiceAssistant.Speech.STT.Sherpa
 
     Application.put_env(:voice_assistant, :stt, provider: FakeSTT, model: "test-model")
 

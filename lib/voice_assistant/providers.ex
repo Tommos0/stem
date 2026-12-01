@@ -14,12 +14,14 @@ defmodule VoiceAssistant.Providers do
 
   @stages [:stt, :llm, :tts]
 
-  # The vendor a stage uses when configuration names none (PROV-6). Its model
-  # and URL are that provider's own defaults.
+  # The provider a stage uses when configuration names none (PROV-6), which is
+  # what the tree ships pointed at each stage (PROV-15): speech in and out are
+  # the local speech service's recogniser and voices, and the model is the
+  # vendor's. A provider's own defaults supply its address, model and voice.
   @builtin %{
-    stt: VoiceAssistant.Speech.STT.Groq,
+    stt: VoiceAssistant.Speech.STT.Sherpa,
     llm: VoiceAssistant.Chat.LLM.OpenRouter,
-    tts: VoiceAssistant.Speech.TTS.Groq
+    tts: VoiceAssistant.Speech.TTS.Sherpa
   }
 
   @doc "A stage's provider module (PROV-1, PROV-6)."
