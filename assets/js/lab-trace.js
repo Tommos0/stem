@@ -429,5 +429,5 @@ export function mountTrace(root, {play} = {}) {
 
   render()
 
-  return {addEntry, addLevels, reset}
+  return {addEntry, addLevels, addCapture, reset}
 }
