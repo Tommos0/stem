@@ -157,10 +157,17 @@ lengths (115 ms at worst), against LAT-3's 500 ms, and every clause of a normal 
 `:tts_budget_ms` (426 to 542 ms), which LAT-4 logs (`docs/agents/voice.md`).
 
 The decision that paragraph was for: **a call may speak with the local voice.**
-`:tts` pointed at Piper or at the speech service is configuration (PROV-6), it
-costs LAT-1 a first clause of at most about 550 ms at `:clause_max_chars` 80, and
-what has to be arranged is the cold start — a service whose model is not loaded
-yet spends 1.3 to 3.1 s on its first clause, which is LAT-1's whole budget.
+`:tts` pointed at Piper or at the speech service is configuration (PROV-6). What
+it spends is LAT-1, twice over: the first clause's synthesis, about 550 ms at
+`:clause_max_chars` 80, and the cold start, 1.3 to 3.1 s for the first clause
+after a service starts, which is LAT-1's whole budget. The 550 ms matters
+because LAT-1's 1500 ms is not mostly spare: 300 ms of it is the silence window
+that has to pass before the end of speech is even known, 150–250 ms is the
+recogniser, and 760–960 ms is the model's first token — so a local voice sits at
+the top of what is left. It is therefore the right stage for a call whose model
+is fast and whose machine has warmed its service, and the wrong one for a call
+that must meet LAT-1 at p95 with a slow model; a vendor's first frame is about
+260 ms, and a shorter `:clause_max_chars` is the other way to buy it back.
 
 ## Open decisions for the user
 
