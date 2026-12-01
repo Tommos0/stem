@@ -68,8 +68,12 @@ config :voice_assistant, :voice,
   max_frame_ms: 100,
   idle_timeout_ms: 120_000,
   # The window that ends an utterance is longer than a pause a speaker leaves
-  # inside a sentence (TURN-3).
-  vad: [speech_threshold: 0.045, end_threshold: 0.02, silence_ms: 1200, onset_confirm_ms: 120],
+  # inside a sentence (TURN-3). The detector is the local speech service's
+  # (SHERPA-16), which scores the audio with silero, so its two thresholds are
+  # scores between 0 and 1 and not levels: pointing this stage back at
+  # `VoiceAssistant.VAD.Energy` puts that detector's level thresholds back with
+  # it (SHERPA-10).
+  vad: [speech_threshold: 0.5, end_threshold: 0.35, silence_ms: 1200, onset_confirm_ms: 120],
   # The gate against the call's own playout (TURN-14 to TURN-18): how long the
   # reference of what was played is kept, the echo ratio assumed until one has
   # been measured, and how far above the estimate a frame has to be to be the

@@ -2,8 +2,13 @@ defmodule VoiceAssistant.VADTest do
   use ExUnit.Case, async: true
 
   alias VoiceAssistant.{TestAudio, VAD}
+  alias VoiceAssistant.VAD.Energy
 
-  defp detector, do: VAD.new(frame_ms: 20, silence_ms: 100, onset_confirm_ms: 20)
+  # SHERPA-16: the detector a call runs when none is named is the service's, so a
+  # test of the level-based one names it — as the suite's configuration does,
+  # having no service to score with.
+  defp detector,
+    do: VAD.new(provider: Energy, frame_ms: 20, silence_ms: 100, onset_confirm_ms: 20)
 
   test "silence is not speech" do
     vad = detector()
@@ -62,7 +67,7 @@ defmodule VoiceAssistant.VADTest do
 
   # TURN-10: onset is a run of audio above the threshold, not one frame.
   test "a run shorter than the confirmation window is not speech (TURN-10)" do
-    vad = VAD.new(frame_ms: 20, silence_ms: 100, onset_confirm_ms: 60)
+    vad = VAD.new(provider: Energy, frame_ms: 20, silence_ms: 100, onset_confirm_ms: 60)
 
     {vad, event} = VAD.push(vad, TestAudio.tone(40))
     assert event == :none
@@ -79,7 +84,7 @@ defmodule VoiceAssistant.VADTest do
   end
 
   test "the confirmation run is the utterance's first speech (TURN-10)" do
-    vad = VAD.new(frame_ms: 20, silence_ms: 100, onset_confirm_ms: 60)
+    vad = VAD.new(provider: Energy, frame_ms: 20, silence_ms: 100, onset_confirm_ms: 60)
     {vad, :none} = VAD.push(vad, TestAudio.tone(20))
     {vad, :none} = VAD.push(vad, TestAudio.tone(20))
     {vad, :speech_start} = VAD.push(vad, TestAudio.tone(20))

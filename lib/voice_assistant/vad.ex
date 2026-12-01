@@ -6,7 +6,9 @@ defmodule VoiceAssistant.VAD do
   frames, and how much of what it heard was really speech (TURN-10, TURN-11).
   Which detector a call runs is configuration: the level-based one on the frames
   (`VoiceAssistant.VAD.Energy`), or a model-based one that scores them
-  (`VoiceAssistant.VAD.Silero`, `specs/sherpa.md`, SHERPA-9). The hysteresis is
+  (`VoiceAssistant.VAD.Silero`, `specs/sherpa.md`, SHERPA-9), and the service's
+  model-based one is what a call runs when none is named, as the tree ships it
+  (SHERPA-16). The hysteresis is
   `VoiceAssistant.VAD.Policy` whichever it is, so which detector a call runs
   changes what the audio is judged by and not what the judgement is.
 
@@ -24,7 +26,7 @@ defmodule VoiceAssistant.VAD do
   @type event :: :none | :speech_start | :speech_end | {:error, String.t()}
   @type t :: %__MODULE__{provider: module(), detector: term()}
 
-  defstruct provider: VoiceAssistant.VAD.Energy, detector: nil
+  defstruct provider: VoiceAssistant.VAD.Silero, detector: nil
 
   @doc "The detector's own state, which it alone reads."
   @callback new(opts :: keyword()) :: term()
@@ -37,11 +39,11 @@ defmodule VoiceAssistant.VAD do
 
   @doc """
   A detector under `opts`: whatever the configured `:provider` is handed
-  (TURN-13), the level-based one when none is named.
+  (TURN-13), the service's model-based one when none is named (SHERPA-16).
   """
   @spec new(keyword()) :: t()
   def new(opts \\ []) do
-    provider = Keyword.get(opts, :provider) || VoiceAssistant.VAD.Energy
+    provider = Keyword.get(opts, :provider) || VoiceAssistant.VAD.Silero
     %__MODULE__{provider: provider, detector: provider.new(opts)}
   end
 

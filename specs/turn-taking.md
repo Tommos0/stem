@@ -67,8 +67,8 @@ middle of a sentence: a clause break is not the end of a turn.
   of audio in all.
 - **TURN-13** The voice-activity detector a call runs is configuration — the
   level-based detector on the inbound frames, or a model-based one that scores
-  them (`specs/sherpa.md`, SHERPA-9) — and the level-based one is what a call
-  runs when none is named.
+  them (`specs/sherpa.md`, SHERPA-9) — and the service's model-based one is what
+  a call runs when none is named (SHERPA-16).
 
 - **TURN-14** A call keeps a reference of the audio it is playing out: the
   level of every outbound frame it writes, and when it wrote it, for
@@ -137,9 +137,10 @@ middle of a sentence: a clause break is not the end of a turn.
 - `:min_utterance_ms` — 240 (TURN-11), the shortest run of speech worth a
   request to a provider
 - `:idle_timeout_ms` — TURN-9
-- `:provider` — the detector a call runs (TURN-13): `VoiceAssistant.VAD.Energy`
-  by default, or `VoiceAssistant.VAD.Silero`, whose own defaults lie under the
-  shared windows above (`specs/sherpa.md`, SHERPA-10)
+- `:provider` — the detector a call runs (TURN-13):
+  `VoiceAssistant.VAD.Silero` by default (SHERPA-16), or
+  `VoiceAssistant.VAD.Energy`, whose thresholds are levels rather than scores and
+  are named with it (`specs/sherpa.md`, SHERPA-10)
 - `:echo_window_ms` — 400 (TURN-14), longer than the page's playout lead and the
   room's tail together, so the reference still holds the audio an inbound frame's
   echo came from

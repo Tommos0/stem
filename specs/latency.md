@@ -75,6 +75,12 @@ for. What the default spends is LAT-1's first clause — about 550 ms at
 `:clause_max_chars` 80 warm, and the cold start above — and not LAT-3, which the
 local voices measured at 25 to 35 ms over the runs taken.
 
+Voice activity is the service's too (SHERPA-16), and its verdict arrives at most
+one model window behind the audio it was given — 32 ms (`specs/sherpa.md`,
+SHERPA-12) — so end of speech, where LAT-1's clock starts, moves by at most that
+much plus the service's own answer to a window. That answer is not measured yet:
+the harness that would is the build order's phase 6 (`LAT-6`).
+
 ## Configuration
 
 Each budget is configuration with its default named here, so a slower machine

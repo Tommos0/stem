@@ -11,12 +11,21 @@ config :voice_assistant, VoiceAssistantWeb.Endpoint,
 config :logger, level: :warning
 
 # The tests speak in milliseconds: a short silence window and no idle timeout
-# to trip over (TURN-3, TURN-9).
+# to trip over (TURN-3, TURN-9). The detector is the level-based one and not the
+# local service's silero (SHERPA-16): the suite has no service and reaches no
+# network (HARNESS-5), so its two thresholds are levels and travel with it
+# (SHERPA-10).
 config :voice_assistant, :voice,
   sample_rate: 16_000,
   frame_ms: 20,
   idle_timeout_ms: 60_000,
-  vad: [speech_threshold: 0.045, end_threshold: 0.02, silence_ms: 100, onset_confirm_ms: 40],
+  vad: [
+    provider: VoiceAssistant.VAD.Energy,
+    speech_threshold: 0.045,
+    end_threshold: 0.02,
+    silence_ms: 100,
+    onset_confirm_ms: 40
+  ],
   pre_roll_ms: 60,
   min_utterance_ms: 40,
   hold_ms: 200

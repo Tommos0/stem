@@ -529,6 +529,7 @@ defmodule VoiceAssistant.CallTest do
       call(id,
         voice: [
           vad: [
+            provider: VoiceAssistant.VAD.Energy,
             speech_threshold: 0.045,
             end_threshold: 0.02,
             silence_ms: 1200,

@@ -126,9 +126,9 @@ defmodule VoiceAssistant.VAD.SileroTest do
     assert VAD.level(detector) == 0.0
   end
 
-  # TURN-13: the detector a call runs is configuration, and the level-based one
-  # is what a call runs when none is named.
-  test "the configured detector is the one a call runs (TURN-13)" do
+  # TURN-13: the detector a call runs is configuration. SHERPA-16: the service's
+  # model-based one is what a call runs when none is named.
+  test "the configured detector is the one a call runs (TURN-13, SHERPA-16)" do
     plug = plug(fn _ -> 0.9 end)
     detector = VAD.new(provider: Silero, url: @url, plug: plug)
 
@@ -136,8 +136,11 @@ defmodule VoiceAssistant.VAD.SileroTest do
     assert {detector, :none} = push_windows(detector, 3)
     assert {_detector, :speech_start} = push_windows(detector, 1)
 
-    assert %VAD{provider: Energy} = VAD.new()
-    assert %VAD{provider: Energy} = VAD.new(sample_rate: 16_000)
+    # SHERPA-16: naming no provider is the service's detector, and opening one
+    # asks the service nothing — only a push does.
+    assert %VAD{provider: Silero} = VAD.new()
+    assert %VAD{provider: Silero} = VAD.new(sample_rate: 16_000)
+    assert %VAD{provider: Energy} = VAD.new(provider: Energy)
   end
 
   ## the service

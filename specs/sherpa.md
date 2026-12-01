@@ -78,6 +78,15 @@ measurement (LAT-8): it is what the tree ships `:stt` and `:tts` pointed at
   offers (LAB-7): its recognition as the parakeet transducer it is configured
   with, and its synthesis with the voices `SHERPA_VOICES` names, as the lab
   already offers Piper's (PIPER-9).
+- **SHERPA-16** The tree ships voice-activity detection pointed at the service's
+  detector (`VoiceAssistant.VAD.Silero`), and `VoiceAssistant.VAD.new/1` names
+  that detector when configuration names none, as the two speech stages' own
+  providers are named (PROV-15): what a call hears is judged by silero's scores
+  instead of by the level of its frames, which is why the thresholds the tree
+  names are scores (SHERPA-10). A machine that has not installed the service
+  detects no speech rather than failing the call: the detector's error is logged
+  and the audio it could not score counts as no speech, and a call nothing is
+  said in ends by its own timeout (SHERPA-13, TURN-9).
 
 ## Configuration
 
@@ -93,19 +102,24 @@ measurement (LAT-8): it is what the tree ships `:stt` and `:tts` pointed at
   `provider: VoiceAssistant.Speech.STT.Sherpa`, `url`, `model`
   (`sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`), `partial_interval_ms` (500),
   `min_audio_ms` (200), `timeout_ms` (10_000), `plug:` (nil); no key.
-- `:vad` — `provider: VoiceAssistant.VAD.Silero`, `url`, `speech_threshold`
-  (0.5), `end_threshold` (0.35), `window_samples` (512, what silero scores at
-  once), `timeout_ms` (2_000), `plug:` (nil), beside the settings every detector
-  shares (`:silence_ms`, `:onset_confirm_ms`). The energy detector's own
-  `:speech_threshold` and `:end_threshold` are levels and not scores, which is why
-  a machine that switches detectors switches its thresholds with it (SHERPA-10).
+- `:vad` (the shipped default for the stage, SHERPA-16) —
+  `provider: VoiceAssistant.VAD.Silero` (and the detector
+  `VoiceAssistant.VAD.new/1` names when configuration names none), `url`,
+  `speech_threshold` (0.5), `end_threshold` (0.35), `window_samples` (512, what
+  silero scores at once), `timeout_ms` (500), `plug:` (nil), beside the settings
+  every detector shares (`:silence_ms`, `:onset_confirm_ms`). The tree names the
+  thresholds with the detector because the energy detector's own are levels and
+  not scores: a machine that switches detectors switches its thresholds with it
+  (SHERPA-10). The suite's own `:vad` names the level detector and its level
+  thresholds, so no test reaches the service (HARNESS-5, SHERPA-14).
 - `SHERPA_URL`, `SHERPA_VOICES` and `SHERPA_MODEL_DIR` are read in
   `config/runtime.exs`: where the service runs, which voices this machine has
   installed and where its models live are environment and not code, as a key is
   (PROV-6). A voice the service does not have is a page whose call fails on the
   service's own answer rather than a picker that cannot offer it.
-- The tree points those two stages at these providers (PROV-15), so a machine
-  that runs the service needs no key for speech in or out; a vendor is a
+- The tree points those three stages at these providers (PROV-15, SHERPA-16),
+  so a machine that runs the service needs no key for speech in or out and
+  judges what it hears with the service's own detector; a vendor is a
   configuration change away (PROV-6) and is what the lab still offers beside it
   (SHERPA-15).
 - The pinned dependencies are the service's own
@@ -149,11 +163,11 @@ measurement (LAT-8): it is what the tree ships `:stt` and `:tts` pointed at
 - `lib/voice_assistant/speech/stt/stream.ex` — the rolling hypothesis the stage
   shares with Groq (SHERPA-6)
 - `lib/voice_assistant/vad.ex` — the detector's interface and the detector a call
-  runs when none is named (TURN-13)
+  runs when none is named (TURN-13, SHERPA-16)
 - `lib/voice_assistant/vad/silero.ex` — the model-based detector, its windows and
   its session (SHERPA-9 to SHERPA-13)
 - `lib/voice_assistant/vad/energy.ex` — the level-based detector, which is what
-  a call runs by default (SHERPA-9)
+  a machine names instead of the service's (SHERPA-9, SHERPA-16)
 - `config/config.exs`, `config/runtime.exs` — the lab's entries, and the
   environment's `SHERPA_URL`, `SHERPA_VOICES` and `SHERPA_MODEL_DIR`
   (SHERPA-4, SHERPA-7, SHERPA-15)
@@ -162,7 +176,7 @@ measurement (LAT-8): it is what the tree ships `:stt` and `:tts` pointed at
 
 - `test/voice_assistant/speech/tts/sherpa_test.exs` (SHERPA-3, SHERPA-4, SHERPA-5, SHERPA-8, SHERPA-13, SHERPA-14) — the request built against an in-process `Plug`: the clause, the voice, its speed and its speaker as JSON with no key on it, and each of them left out when it is not configured; the audio at the rate the answer's own header names, brought to the transport's 16 kHz; an answer that is not a WAV and one whose audio is not PCM16 mono each come back as an error rather than a raise; and opening asks the service who it is, a service that does not answer being a stage naming itself and the address.
 - `test/voice_assistant/speech/stt/sherpa_test.exs` (SHERPA-6, SHERPA-7, SHERPA-8, SHERPA-13, SHERPA-14) — the request built against an in-process `Plug`: one buffer of PCM16 16 kHz mono posted with the configured model, no key on it and no proxy handed to it, and the transcript parsed out of the answer; the pacing settings reach the stage; and a service that does not answer, an HTTP error and an unexpected payload each come back as an error.
-- `test/voice_assistant/vad_silero_test.exs` (TURN-13, SHERPA-9, SHERPA-10, SHERPA-11, SHERPA-12, SHERPA-13) — against an in-process `Plug`: a frame is scored through the windows it completes, a verdict arrives on the frame that completed its window, onset and end follow the score with the same confirmation and silence windows as the energy detector, a detector is opened under a session that the service is told to drop when it ends, a service that does not answer is an error naming the stage, and the call's own detector is the configured one.
+- `test/voice_assistant/vad_silero_test.exs` (TURN-13, SHERPA-9, SHERPA-10, SHERPA-11, SHERPA-12, SHERPA-13, SHERPA-16) — against an in-process `Plug`: a frame is scored through the windows it completes, a verdict arrives on the frame that completed its window, onset and end follow the score with the same confirmation and silence windows as the energy detector, a detector is opened under a session that the service is told to drop when it ends, a service that does not answer is an error naming the stage, the call's own detector is the configured one, and the detector a call runs when none is named is the service's (SHERPA-16).
 - `test/voice_assistant/deploy_test.exs` (SHERPA-1) — reads the shipped unit, installer and requirements and asserts the shape the deployment requirements name (`specs/deploy.md`, DEPLOY-14 to DEPLOY-18).
 - `test/voice_assistant/lab_test.exs` (SHERPA-15) — the tree's own configuration offers the service beside its vendors, with the voices `SHERPA_VOICES` names, and a choice made on a page reaches the stage as that provider.
 - No test: SHERPA-2 — the endpoints are the service's own, written in Python and not exercised by the suite: what the app must make of each answer is SHERPA-3 to SHERPA-13, tested against a `Plug`.
