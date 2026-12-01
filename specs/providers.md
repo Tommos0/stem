@@ -74,7 +74,10 @@ without touching another:
 - `:stt` — `provider:`, `model:`, `api_key:`, `url:`, and the two that pace a
   hypothesis: `partial_interval_ms:` (500), how often the audio so far is asked
   about again while the user is still speaking, and `min_audio_ms:` (200), the
-  least audio worth asking about at all
+  least audio worth asking about at all. They are the stage's defaults, and a
+  provider supplies its own where its pace is not free: the shipped local
+  recogniser asks every three seconds instead (SHERPA-7), a hypothesis there
+  being a whole decode of the utterance so far
 - `:llm` — `provider:`, `model:`, `api_key:`, `url:`
 - `:tts` — `provider:`, `model:`, `voice:`, `api_key:`, `url:`
 

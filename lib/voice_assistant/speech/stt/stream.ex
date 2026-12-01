@@ -201,7 +201,9 @@ defmodule VoiceAssistant.Speech.STT.Stream do
   defp ask(state, kind) do
     ref = make_ref()
     provider = state.provider
-    settings = state.settings
+    # The provider is told which of the two it is answering, so a service that
+    # cannot do both at once can put the final first (SHERPA-17).
+    settings = Keyword.put(state.settings, :kind, kind)
     audio = state.audio
     owner = self()
 

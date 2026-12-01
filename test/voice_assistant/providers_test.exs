@@ -34,11 +34,12 @@ defmodule VoiceAssistant.ProvidersTest do
     end
 
     # The recogniser is the parakeet transducer the service loads, paced by the
-    # stage's own defaults (SHERPA-6, SHERPA-7); the voice is the service's own
+    # provider's own three seconds because a hypothesis there is a whole decode
+    # (SHERPA-6, SHERPA-7, `specs/sherpa.md`); the voice is the service's own
     # until one is named (SHERPA-4); and both stages reach the service at the
     # address `:sherpa` gives (SHERPA-2).
     assert Providers.settings(:stt)[:model] == "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
-    assert Providers.settings(:stt)[:partial_interval_ms] == 500
+    assert Providers.settings(:stt)[:partial_interval_ms] == 3000
     assert Providers.settings(:tts)[:voice] == nil
     assert Providers.settings(:stt)[:url] == Providers.settings(:tts)[:url]
     assert Providers.settings(:stt)[:url] == VoiceAssistant.Speech.STT.Sherpa.defaults()[:url]

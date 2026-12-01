@@ -53,6 +53,53 @@ defmodule VoiceAssistant.Speech.STT.SherpaTest do
     assert query =~ "model=sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
   end
 
+  # SHERPA-17: a hypothesis is marked as one on the wire and a final is not, and
+  # the empty transcript the service answers a dropped hypothesis with becomes no
+  # hypothesis at all.
+  test "a hypothesis is marked as one and a final is not (SHERPA-17)" do
+    test = self()
+
+    plug = fn conn ->
+      {:ok, _body, conn} = Plug.Conn.read_body(conn)
+      partial? = String.contains?(conn.query_string, "partial=1")
+      send(test, {:asked, conn.query_string, partial?})
+
+      answer = if partial?, do: ~s({"text": ""}), else: ~s({"text": "hallo daar"})
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.send_resp(200, answer)
+    end
+
+    tag = make_ref()
+
+    assert {:ok, stream} =
+             STT.open(Sherpa, self(), tag,
+               url: @url,
+               model: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+               partial_interval_ms: 50,
+               min_audio_ms: 20,
+               plug: plug
+             )
+
+    STT.push(stream, TestAudio.tone(100))
+
+    assert_receive {:asked, query, true}, 1_000
+    assert query =~ "partial=1"
+
+    STT.close(stream)
+
+    assert_receive {^tag, {:final, "hallo daar"}}, 1_000
+
+    # The hypothesis above carried the mark; the final carries none.
+    asked = asked()
+    assert Enum.any?(asked, fn {query, partial?} -> not partial? and not (query =~ "partial") end)
+
+    # A hypothesis dropped by the service is answered with an empty transcript,
+    # and an empty transcript is no hypothesis (SHERPA-17).
+    refute_received {^tag, {:partial, _}}
+  end
+
   # SHERPA-13, PROV-9: every way the service can go wrong is an error and never
   # a raise.
   test "an HTTP error is an error, not a transcript (SHERPA-13)" do
@@ -80,6 +127,14 @@ defmodule VoiceAssistant.Speech.STT.SherpaTest do
 
     assert {:ok, stream} = STT.open(Sherpa, self(), make_ref(), settings(plug))
     STT.stop(stream)
+  end
+
+  defp asked(acc \\ []) do
+    receive do
+      {:asked, query, partial?} -> asked([{query, partial?} | acc])
+    after
+      100 -> Enum.reverse(acc)
+    end
   end
 
   defp settings(plug) do

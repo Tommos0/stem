@@ -50,9 +50,11 @@ WINDOW_SAMPLES = 512
 # (SHERPA-11).
 SESSION_IDLE_SECONDS = 300
 
-# How many threads one model may use. The machine also runs the app, the model's
-# own work is a clause or an utterance at a time, and a service that takes every
-# core slows the very path it serves.
+# How many threads one model may use. Two is measured rather than assumed: on
+# this four-core machine three threads decoded 3 s of audio in about 1550 ms and
+# four in about 2100 ms where two decoded it in 700 ms onnxruntime's pool
+# spending its cores on itself. The machine also runs the app, and a service
+# that takes every core slows the very path it serves.
 NUM_THREADS = 2
 
 DEFAULT_MODEL_DIR = os.environ.get("SHERPA_MODEL_DIR", os.path.expanduser("~/.local/share/sherpa/models"))
@@ -95,7 +97,19 @@ class Recognizers:
 
     def __init__(self, model_dir: str):
         self.model_dir = model_dir
+        # One decode at a time (SHERPA-17): a copy of this service that let a
+        # hypothesis and a final decode together delivered the final in 2215 ms
+        # where the serialised one delivered it in 1684 ms, the second decode
+        # spending the cores the first one needs.
         self.lock = threading.Lock()
+        # How many finals are waiting or being decoded, so a hypothesis can stand
+        # aside for one (SHERPA-17).
+        self.finals = 0
+        self.state_lock = threading.Lock()
+        # Loading a model is its own lock: a lookup must not wait behind a
+        # decode, or a hypothesis would queue for the recogniser it is told to
+        # stand aside for (SHERPA-17).
+        self.load_lock = threading.Lock()
         self.models: dict[str, sherpa_onnx.OfflineRecognizer] = {}
 
     def has(self, name: str) -> bool:
@@ -112,7 +126,12 @@ class Recognizers:
         )
 
     def get(self, name: str) -> sherpa_onnx.OfflineRecognizer:
-        with self.lock:
+        recognizer = self.models.get(name)
+
+        if recognizer is not None:
+            return recognizer
+
+        with self.load_lock:
             if name not in self.models:
                 self.models[name] = self.load(name)
 
@@ -137,15 +156,47 @@ class Recognizers:
             model_type="nemo_transducer",
         )
 
-    def transcribe(self, name: str, samples: bytes) -> str:
+    def transcribe(self, name: str, samples: bytes, partial: bool = False) -> str:
+        """One buffer's transcript, a hypothesis standing aside (SHERPA-17).
+
+        A final is what a call waits for, so it always decodes. A hypothesis —
+        the rolling one the live transcript is drawn from — is answered with an
+        empty transcript when the recogniser is already decoding or a final is
+        waiting, rather than queueing behind it. A decode cannot be interrupted
+        once it has started, so the one a final can still wait for is the one
+        already running, and the app's three second pace is what keeps that one
+        short and rare (SHERPA-7).
+        """
         recognizer = self.get(name)
 
-        with self.lock:
-            stream = recognizer.create_stream()
-            stream.accept_waveform(SAMPLE_RATE, pcm16_to_float(samples))
-            recognizer.decode_stream(stream)
+        if partial:
+            if not self.lock.acquire(blocking=False):
+                return ""
 
-            return stream.result.text
+            try:
+                with self.state_lock:
+                    final_waiting = self.finals > 0
+
+                return "" if final_waiting else self.decode(recognizer, samples)
+            finally:
+                self.lock.release()
+
+        with self.state_lock:
+            self.finals += 1
+
+        try:
+            with self.lock:
+                return self.decode(recognizer, samples)
+        finally:
+            with self.state_lock:
+                self.finals -= 1
+
+    def decode(self, recognizer, samples: bytes) -> str:
+        stream = recognizer.create_stream()
+        stream.accept_waveform(SAMPLE_RATE, pcm16_to_float(samples))
+        recognizer.decode_stream(stream)
+
+        return stream.result.text
 
 
 _phonemizer = None
@@ -474,7 +525,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(404, {"error": f"no such model: {model}"})
             return
 
-        self.send_json(200, {"text": self.server.recognizers.transcribe(model, self.body())})
+        # `partial=1` marks a hypothesis of audio still arriving (SHERPA-17).
+        partial = self.query().get("partial") not in (None, "", "0")
+
+        self.send_json(
+            200, {"text": self.server.recognizers.transcribe(model, self.body(), partial)}
+        )
 
     def score(self):
         session = self.query().get("session", "")

@@ -75,6 +75,19 @@ for. What the default spends is LAT-1's first clause — about 550 ms at
 `:clause_max_chars` 80 warm, and the cold start above — and not LAT-3, which the
 local voices measured at 25 to 35 ms over the runs taken.
 
+Speech to text is the service's recogniser too (PROV-15), and what it costs is a
+share of how long the user spoke rather than a fixed number: the utterance is
+decoded once more when the speech ends, at about 215 ms per second of audio
+measured on this machine, so five seconds of speech put about 1.1 s between the
+end of speech and the final — most of LAT-1's 1500 ms. `:stt_budget_ms` is 1200
+here, raised in the change that measured this: sized for a vendor's 150 to 250 ms
+it would report every utterance past two seconds, and 1200 holds five seconds of
+speech with headroom while still tripping past about five and a half. That is a
+cost of the local recogniser and not of the pipeline, and it is
+why its hypotheses are paced at three seconds (SHERPA-7) and why they never
+queue in front of the final (SHERPA-17), so that the decode the turn waits for is
+the only one it waits for.
+
 Voice activity is the service's too (SHERPA-16), and its verdict arrives at most
 one model window behind the audio it was given — 32 ms (`specs/sherpa.md`,
 SHERPA-12) — so end of speech, where LAT-1's clock starts, moves by at most that
@@ -86,9 +99,10 @@ the harness that would is the build order's phase 6 (`LAT-6`).
 Each budget is configuration with its default named here, so a slower machine
 can raise one deliberately, with the spec updated in the same change:
 
-- `:stt_budget_ms` (450), `:llm_budget_ms` (750), `:tts_budget_ms` (600) —
+- `:stt_budget_ms` (1200), `:llm_budget_ms` (750), `:tts_budget_ms` (600) —
   per-stage, for LAT-4: each is sized on what its stage costs on a live call —
-  the recogniser's 150 to 250 ms, the model's 760 to 960 ms first token, and one
+  the local recogniser's 215 ms per second of audio, so 1200 holds five seconds
+  of speech, the model's 760 to 960 ms first token, and one
   whole clause of synthesis, 426 to 542 ms measured on this machine for 66 to 82
   characters — so a stage over its own share is the one that broke the path's
   budget. Synthesis is the share that is no longer LAT-1's 1500 ms divided three
@@ -97,7 +111,9 @@ can raise one deliberately, with the spec updated in the same change:
   these are tripwires rather than a division that has to add up. They are
   tripwires and not targets — a stage over its share is logged
   and the utterance still completes — and a call whose vendor is slower than
-  its share says so every time it is.
+  its share says so every time it is. A machine pointed at a vendor's recogniser
+  brings `:stt_budget_ms` back down: 450 was that vendor's 150 to 250 ms with
+  room.
 - `:first_audio_p95_ms` (1500) — LAT-1
 - `:barge_in_silence_ms` (150) — LAT-2
 - `:clause_gap_ms` (500) — LAT-3

@@ -157,7 +157,16 @@ config :voice_assistant, :voice,
   # service starts (1.3 to 3.1 s), which is what the tripwire is for. Sized for a
   # vendor's first frame (~260 ms) it would report every clause of a normal
   # reply; `specs/latency.md` says why it is 600 and not 300.
-  stt_budget_ms: 450,
+  #
+  # The recognition share is the local recogniser's (PROV-15), and what it costs
+  # is a share of how long the user spoke rather than a fixed number: it decodes
+  # the utterance once more when the speech ends, at about 215 ms per second of
+  # audio measured on this machine (1 s 256 ms, 3 s 700 ms, 5 s 1140 ms, 8 s
+  # 1745 ms), so five seconds of speech land at about 1.1 s. 1200 is that with
+  # headroom and still trips past about five and a half seconds of speech, which
+  # is the case the line is for; sized on a vendor's 150 to 250 ms it would
+  # report every utterance past two seconds (`specs/latency.md`).
+  stt_budget_ms: 1200,
   llm_budget_ms: 750,
   tts_budget_ms: 600
 

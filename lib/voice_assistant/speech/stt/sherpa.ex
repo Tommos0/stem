@@ -37,7 +37,11 @@ defmodule VoiceAssistant.Speech.STT.Sherpa do
       # The parakeet transducer the service loads, and the two settings that pace
       # a hypothesis (SHERPA-7).
       model: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
-      partial_interval_ms: 500,
+      # Three seconds, not the stage's 500 ms: a hypothesis here is a whole
+      # decode of the utterance so far, about 215 ms per second of audio on this
+      # machine, so a faster pace would spend more than the utterance lasts and
+      # leave the final waiting behind it (SHERPA-7, `specs/latency.md`).
+      partial_interval_ms: 3000,
       min_audio_ms: 200,
       timeout_ms: 10_000,
       plug: nil
@@ -52,7 +56,7 @@ defmodule VoiceAssistant.Speech.STT.Sherpa do
     request =
       [
         url: endpoint(settings, "asr"),
-        params: [model: Keyword.fetch!(settings, :model)],
+        params: [model: Keyword.fetch!(settings, :model)] ++ partial(settings),
         body: audio,
         headers: [{"content-type", "application/octet-stream"}],
         receive_timeout: Keyword.get(settings, :timeout_ms, 10_000),
@@ -68,6 +72,14 @@ defmodule VoiceAssistant.Speech.STT.Sherpa do
       {:ok, %{status: status}} -> {:error, {:status, status}}
       {:error, reason} -> {:error, {:request, reason}}
     end
+  end
+
+  # A hypothesis says that it is one (SHERPA-17): the service answers a
+  # hypothesis it cannot start at once with an empty transcript rather than
+  # queueing it in front of a final. A final carries no mark, which is what makes
+  # it the request the recogniser answers next.
+  defp partial(settings) do
+    if Keyword.get(settings, :kind) == :partial, do: [partial: 1], else: []
   end
 
   defp put_plug(request, settings) do

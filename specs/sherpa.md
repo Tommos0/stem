@@ -22,6 +22,28 @@ the service starts. Which stage of which call is given it is therefore a
 measurement (LAT-8): it is what the tree ships `:stt` and `:tts` pointed at
 (PROV-15), and `specs/latency.md` says what that spends.
 
+What recognition costs is not a vendor's number. The recogniser decodes a buffer
+rather than a stream, so every hypothesis is a whole decode of the audio so far
+and the final is one more of the same length, and on this machine a decode costs
+about 215 ms per second of audio — measured at 1 s 256 ms, 3 s 700 ms, 5 s
+1140 ms, 8 s 1745 ms and 11 s 2342 ms on four cores. A hypothesis every half
+second would therefore spend more than the utterance lasts and leave nothing for
+the decode the turn is actually waiting for, which is why the shipped pace is
+three seconds (SHERPA-7) and why a hypothesis never queues in front of a final
+(SHERPA-17): the hypotheses feed the live transcript, the final is what the reply
+is written from, and the two are not worth the same.
+
+The service gives a model two threads and holds it to one decode at a time, and
+both were measured rather than assumed. Three threads decoded 3 s of audio in
+about 1550 ms and four in about 2100 ms where two decoded it in 700 ms, and a
+copy of the service that let a hypothesis and a final decode at once delivered
+the final in 2215 ms where the serialised service delivered the same final in
+1684 ms: a second decode in parallel spends the cores the first one needs. What
+a final can still be waiting for is the hypothesis already running when the
+speech ends — a decode in sherpa-onnx cannot be interrupted once it has started —
+and the three second pace is what keeps that one short and rare
+(`specs/latency.md`).
+
 ## Requirements
 
 - **SHERPA-1** The repository ships the service as a program of its own — the
@@ -87,6 +109,12 @@ measurement (LAT-8): it is what the tree ships `:stt` and `:tts` pointed at
   detects no speech rather than failing the call: the detector's error is logged
   and the audio it could not score counts as no speech, and a call nothing is
   said in ends by its own timeout (SHERPA-13, TURN-9).
+- **SHERPA-17** A recognition request says whether it is a hypothesis of an
+  utterance still being spoken or that utterance's final, and a hypothesis never
+  stands in a final's way: one the recogniser cannot start at once — another
+  decode is running, or a final is waiting — is answered at once with an empty
+  transcript rather than queued, so the final is the next decode the recogniser
+  starts and a call never waits behind audio nobody will read.
 
 ## Configuration
 
@@ -100,8 +128,11 @@ measurement (LAT-8): it is what the tree ships `:stt` and `:tts` pointed at
   (XPORT-2). There is no `:api_key`, and none is read (SHERPA-8).
 - `:stt` (the shipped default for the stage, PROV-15) —
   `provider: VoiceAssistant.Speech.STT.Sherpa`, `url`, `model`
-  (`sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`), `partial_interval_ms` (500),
-  `min_audio_ms` (200), `timeout_ms` (10_000), `plug:` (nil); no key.
+  (`sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`), `partial_interval_ms` (3000),
+  `min_audio_ms` (200), `timeout_ms` (10_000), `plug:` (nil); no key. The pace
+  is the shipped recogniser's own rather than the stage's 500 ms
+  (`specs/providers.md`): a hypothesis here is a whole decode of the utterance
+  so far, and it is the final the reply waits for (`specs/latency.md`).
 - `:vad` (the shipped default for the stage, SHERPA-16) —
   `provider: VoiceAssistant.VAD.Silero` (and the detector
   `VoiceAssistant.VAD.new/1` names when configuration names none), `url`,
@@ -175,8 +206,9 @@ measurement (LAT-8): it is what the tree ships `:stt` and `:tts` pointed at
 ## Tests
 
 - `test/voice_assistant/speech/tts/sherpa_test.exs` (SHERPA-3, SHERPA-4, SHERPA-5, SHERPA-8, SHERPA-13, SHERPA-14) — the request built against an in-process `Plug`: the clause, the voice, its speed and its speaker as JSON with no key on it, and each of them left out when it is not configured; the audio at the rate the answer's own header names, brought to the transport's 16 kHz; an answer that is not a WAV and one whose audio is not PCM16 mono each come back as an error rather than a raise; and opening asks the service who it is, a service that does not answer being a stage naming itself and the address.
-- `test/voice_assistant/speech/stt/sherpa_test.exs` (SHERPA-6, SHERPA-7, SHERPA-8, SHERPA-13, SHERPA-14) — the request built against an in-process `Plug`: one buffer of PCM16 16 kHz mono posted with the configured model, no key on it and no proxy handed to it, and the transcript parsed out of the answer; the pacing settings reach the stage; and a service that does not answer, an HTTP error and an unexpected payload each come back as an error.
+- `test/voice_assistant/speech/stt/sherpa_test.exs` (SHERPA-6, SHERPA-7, SHERPA-8, SHERPA-13, SHERPA-14, SHERPA-17) — the request built against an in-process `Plug`: one buffer of PCM16 16 kHz mono posted with the configured model, no key on it and no proxy handed to it, and the transcript parsed out of the answer; the pacing settings reach the stage; a hypothesis is posted marked as one and a final is not, and a hypothesis the service answered with an empty transcript becomes no hypothesis at all; and a service that does not answer, an HTTP error and an unexpected payload each come back as an error.
 - `test/voice_assistant/vad_silero_test.exs` (TURN-13, SHERPA-9, SHERPA-10, SHERPA-11, SHERPA-12, SHERPA-13, SHERPA-16) — against an in-process `Plug`: a frame is scored through the windows it completes, a verdict arrives on the frame that completed its window, onset and end follow the score with the same confirmation and silence windows as the energy detector, a detector is opened under a session that the service is told to drop when it ends, a service that does not answer is an error naming the stage, the call's own detector is the configured one, and the detector a call runs when none is named is the service's (SHERPA-16).
 - `test/voice_assistant/deploy_test.exs` (SHERPA-1) — reads the shipped unit, installer and requirements and asserts the shape the deployment requirements name (`specs/deploy.md`, DEPLOY-14 to DEPLOY-18).
 - `test/voice_assistant/lab_test.exs` (SHERPA-15) — the tree's own configuration offers the service beside its vendors, with the voices `SHERPA_VOICES` names, and a choice made on a page reaches the stage as that provider.
 - No test: SHERPA-2 — the endpoints are the service's own, written in Python and not exercised by the suite: what the app must make of each answer is SHERPA-3 to SHERPA-13, tested against a `Plug`.
+- No test: SHERPA-17's half of it — that the service drops a hypothesis it cannot start is in the endpoint (SHERPA-2), which the suite does not run; what the app is required to make of the answer it gives back is tested above.
