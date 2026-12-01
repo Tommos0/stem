@@ -1,6 +1,6 @@
 # Being framed by Elia
 
-Status: Draft
+Status: Implemented
 
 Stem's pages are shown inside Elia's: a call panel sits in a frame on Elia's
 page, so a conversation can be read and continued where the work is being
