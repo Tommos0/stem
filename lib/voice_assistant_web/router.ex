@@ -7,6 +7,10 @@ defmodule VoiceAssistantWeb.Router do
     plug :fetch_live_flash
     plug :put_root_layout, html: {VoiceAssistantWeb.Layouts, :root}
     plug :protect_from_forgery
+    # The framing policy before Phoenix' own (EMBED-1): Elia's page may frame
+    # a call panel, and `:put_secure_browser_headers` leaves a policy that is
+    # already there alone, so only `frame-ancestors` is widened (EMBED-3).
+    plug VoiceAssistantWeb.SecureHeaders
     plug :put_secure_browser_headers
   end
 

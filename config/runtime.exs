@@ -124,6 +124,18 @@ config :voice_assistant, :tools,
   elia_url: System.get_env("ELIA_URL", "http://localhost:7000/api/elia"),
   elia_token: System.get_env("ELIA_TOKEN")
 
+# Which origins may frame a page (EMBED-2): Elia's own page puts a call panel of
+# Stem's in a frame, and Phoenix' default policy refuses every frame but its own
+# (EMBED-1). The list is the environment's, comma-separated, and Elia's page is
+# the default; an empty value is a page nothing but Stem itself may frame. It is
+# an origin and not a secret, so it lives here rather than with the keys.
+config :voice_assistant,
+  frame_ancestors:
+    System.get_env("FRAME_ANCESTORS", "https://elia.wolk.run")
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+
 # A stage's request goes through the proxy the environment names, when it names
 # one (PROV-10): Req and Finch do not read those variables themselves, so
 # without this a network behind a proxy fails every stage on name resolution.

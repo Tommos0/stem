@@ -119,6 +119,7 @@ introduces it.
 | [Test traceability](test-traceability.md) | `TRACE` | Every requirement is accounted for by a test file that exists or by a `No test:` line saying why, and a lint keeps it true |
 | [Operating Elia](elia.md) | `ELIA` | One tool that takes a sentence for Elia and answers with Elia's reply, with the capability grant as its authorisation and a timeout that covers Elia's turn |
 | [Deploying the dev server](deploy.md) | `DEPLOY` | The dev server and the Piper speech service as systemd user services: the units the repository ships, the command that installs the dev server's, and what restarts them |
+| [Being framed by Elia](embedding.md) | `EMBED` | Which origins may frame a page — Elia's among them — and where that list comes from |
 
 ## Plans
 
