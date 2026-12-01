@@ -108,6 +108,22 @@ defmodule VoiceAssistant.Call do
 
   def choose_voice(call, choice), do: GenServer.call(call, {:choose_voice, choice}, :infinity)
 
+  @doc """
+  What this call speaks with now, and what it may speak with instead (VOICE-13).
+
+  The choices are the ones configuration offers for synthesis and no others —
+  the list a switch accepts is the list a switch is checked against, both being
+  `VoiceAssistant.Lab.pickable/1` (VOICE-14) — and nothing is opened to answer it,
+  so no vendor is asked and a call answers at once (VOICE-16). A list of choices
+  is not a promise: a voice the machine cannot reach is refused by the switch
+  that tries it (VOICE-4).
+  """
+  @spec list_voices(GenServer.server()) :: {:ok, String.t()} | {:error, String.t()}
+  def list_voices(call) when is_binary(call) or is_atom(call),
+    do: GenServer.call(via(call), :list_voices)
+
+  def list_voices(call), do: GenServer.call(call, :list_voices)
+
   @impl true
   def init(opts) do
     # What the call belongs to (SESS-8, SESS-10, SESS-11): an id continues that
@@ -238,6 +254,16 @@ defmodule VoiceAssistant.Call do
   def handle_call(:state, _from, state), do: {:reply, state.state, state}
 
   def handle_call(:session, _from, state), do: {:reply, state.session, state}
+
+  # VOICE-13: the voices are read from configuration and the call's own settings,
+  # so this answers on the call's own process with nothing opened (VOICE-16).
+  def handle_call(:list_voices, _from, state) do
+    if :tts in state.stages do
+      {:reply, {:ok, voices_text(state)}, state}
+    else
+      {:reply, {:error, "this call runs no synthesis stage, so it has no voice"}, state}
+    end
+  end
 
   # VOICE-1, VOICE-12: the switch is settled off this process — opening the
   # provider asks a vendor for its key or a service on this machine whether it is
@@ -1308,14 +1334,45 @@ defmodule VoiceAssistant.Call do
     {{:error, message}, state}
   end
 
-  defp voice_text(vendor, settings) do
-    name =
-      if settings[:voice] in [nil, settings[:model]],
-        do: to_string(settings[:model]),
-        else: "#{settings[:model]}, voice #{settings[:voice]}"
+  # VOICE-13, VOICE-14: the voice the call speaks with now, then one line per
+  # vendor configuration offers for synthesis. Short on purpose — a result is what
+  # the model reads and what a voice may have to say out loud (TOOL-8) — and it
+  # names only what a switch would accept, since both read the same configuration.
+  defp voices_text(state) do
+    current =
+      "Now speaking with #{tools_vendor(state.tts_settings[:provider])}: " <>
+        voice_name(state.tts_settings)
 
-    "speaking with #{vendor}: #{name}"
+    now =
+      Enum.map_join(Lab.pickable(:tts), "\n", fn vendor ->
+        "#{vendor.name}: #{Enum.join(vendor.models, ", ")}" <>
+          case vendor.voices do
+            [] -> ""
+            voices -> " — voices #{Enum.join(voices, ", ")}"
+          end
+      end)
+
+    current <> "\n" <> now
   end
+
+  # A vendor as configuration names it, for a stage the call was started with
+  # rather than switched to: the module it was given, read back as its name.
+  defp tools_vendor(provider) do
+    case Enum.find(Lab.pickable(:tts), &(&1.provider == provider)) do
+      # A provider configuration does not list is named by its own module, which
+      # is all there is to call it by — a test's fake, or a lab page's.
+      nil -> provider |> inspect() |> String.split(".") |> List.last()
+      vendor -> vendor.name
+    end
+  end
+
+  defp voice_name(settings) do
+    if settings[:voice] in [nil, settings[:model]],
+      do: to_string(settings[:model]),
+      else: "#{settings[:model]}, voice #{settings[:voice]}"
+  end
+
+  defp voice_text(vendor, settings), do: "speaking with #{vendor}: #{voice_name(settings)}"
 
   # The provider, the model and — for synthesis — the voice a stage is running
   # with (LOG-9, PROV-6): the settings the call started that stage with, kept on

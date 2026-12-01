@@ -23,7 +23,8 @@ defmodule VoiceAssistant.Tools do
   @default_tools [
     VoiceAssistant.Tools.Clock,
     VoiceAssistant.Tools.Elia,
-    VoiceAssistant.Tools.Voice
+    VoiceAssistant.Tools.Voice,
+    VoiceAssistant.Tools.Voices
   ]
 
   @defaults [

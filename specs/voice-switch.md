@@ -67,6 +67,22 @@ it to fall back on.
 - **VOICE-12** Nothing on the audio path waits on a switch: the provider is
   checked off the call's own process, so inbound frames and the reply's frames
   are written while it is checked (LAT-1, LAT-2, LOG-4).
+- **VOICE-13** A running call offers the model a tool that answers what the call
+  speaks with now and which synthesis vendors, models and voices configuration
+  offers, so that a switch names a choice that exists instead of a guess
+  (VOICE-3, TOOL-1).
+- **VOICE-14** What that tool lists is exactly what a switch may name — every
+  vendor, model and voice configuration offers for synthesis, and no other — so
+  a list is a list of choices and not a promise: it does not ask a vendor whether
+  it answers now, and a listed voice the machine cannot reach is refused by the
+  switch that tries it (VOICE-3, VOICE-4, LAB-7).
+- **VOICE-15** The tool is offered by the grant the switch is offered by, so a
+  call that is offered no switch is offered no list either, and a call that runs
+  no synthesis stage answers that it has no voice (TOOL-1, TOOL-2, VOICE-8,
+  VOICE-11).
+- **VOICE-16** Reading the list opens no provider and touches nothing: it is
+  configuration and the call's own state, so it costs the audio path nothing
+  (LAT-1, LOG-4).
 
 ## Configuration
 
@@ -112,14 +128,16 @@ are (TOOL-7, CONV-2), and no kind of line is added to it.
 
 - `lib/voice_assistant/tools/voice.ex` — the tool the model calls, its schema and
   the answer it gives (VOICE-6, VOICE-7, VOICE-8)
+- `lib/voice_assistant/tools/voices.ex` — the other tool, which answers what the
+  call may speak with (VOICE-13 to VOICE-16)
 - `lib/voice_assistant/call.ex` — the switch, the check it makes before taking
   it, and the line it writes (VOICE-1 to VOICE-5, VOICE-9 to VOICE-12)
 - `lib/voice_assistant/utterance.ex` — a reply in flight handing the switch to
   its stage (VOICE-2)
 - `lib/voice_assistant/speech/tts.ex`, `speech/tts/stream.ex` — the provider the
   clauses after a switch are asked of (VOICE-2)
-- `lib/voice_assistant/lab.ex` — the synthesis choice a switch is validated as
-  (VOICE-3)
+- `lib/voice_assistant/lab.ex` — the synthesis choice a switch is validated as,
+  and the vendors and voices a list is drawn from (VOICE-3, VOICE-14)
 
 ## Tests
 
@@ -142,5 +160,13 @@ are (TOOL-7, CONV-2), and no kind of line is added to it.
 - `test/voice_assistant/speech/tts_test.exs` (VOICE-2) — a stage switched
   between clauses asks the next clause of the provider it was switched to and
   finishes the one in flight with the provider before it.
-- `test/voice_assistant/tools_test.exs` (VOICE-8) — the build's own grant offers
-  the voice tool, and a call granted the clock alone is offered no such tool.
+- `test/voice_assistant/tools/voices_test.exs` (VOICE-13, VOICE-14, VOICE-16) —
+  the schema the model is offered names no argument; the answer names the voice
+  the call speaks with now and every vendor, model and voice configuration offers
+  for synthesis and no other; the list is the one a switch accepts, so every
+  entry it names can be switched to; the list is answered while no vendor is
+  asked anything, so no stage is opened for it; and a call with no synthesis
+  stage is answered that it has no voice.
+- `test/voice_assistant/tools_test.exs` (VOICE-8, VOICE-15) — the build's own
+  grant offers the voice tool and the list, and a call granted the clock alone is
+  offered neither.

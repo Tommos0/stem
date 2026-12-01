@@ -55,17 +55,21 @@ defmodule VoiceAssistant.ToolsTest do
     refute_receive {:fake_llm, {:tools, _tools}}, 300
   end
 
-  # VOICE-8: the tool that changes a call's voice is one of the build's, and it
-  # is offered because the grant covers it — so a call whose grant covers the
-  # clock alone is offered no voice to choose, and a model that asks for one
-  # anyway is answered as unavailable.
-  test "the voice's tool is offered by the grant that covers it, and by no other (VOICE-8)" do
-    offered = Tools.offered(Tools.settings())
+  # VOICE-8, VOICE-15: the tools that change a call's voice and that say what it
+  # may speak with are the build's, and they are offered because the grant covers
+  # them — so a call whose grant covers the clock alone is offered neither, and a
+  # model that asks for one anyway is answered as unavailable.
+  test "the voice's tools are offered by the grant that covers them, and by no other (VOICE-8, VOICE-15)" do
+    offered = Tools.offered(Tools.settings()) |> Enum.map(& &1["function"]["name"])
 
-    assert "choose_voice" in Enum.map(offered, & &1["function"]["name"])
+    assert "choose_voice" in offered
+    assert "list_voices" in offered
 
-    clock_only = Tools.offered(Tools.settings(granted: ["clock:read"]))
-    refute "choose_voice" in Enum.map(clock_only, & &1["function"]["name"])
+    clock_only =
+      Tools.offered(Tools.settings(granted: ["clock:read"])) |> Enum.map(& &1["function"]["name"])
+
+    refute "choose_voice" in clock_only
+    refute "list_voices" in clock_only
 
     # And a call granted the clock alone answers a request for it as
     # unavailable, without running it (TOOL-3).
