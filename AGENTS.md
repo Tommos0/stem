@@ -26,9 +26,15 @@ The repo is `stem`; the OTP app and module prefix are `VoiceAssistant`.
   `PORT` overrides it. Trust the URL the server prints when it starts rather
   than a number from memory. A shell command cannot check it: a command has its
   own network view, so `curl 127.0.0.1:4010` fails even while the page the user
-  is looking at is being served — read the server's own terminal instead, and a
+  is looking at is being served — read the server's own log instead, and a
   server started in a jailed terminal is reachable by the browser just as one
   started outside it is.
+- The dev server runs as the user's own systemd unit, **`stem.service`**
+  (`deploy/stem.service`, installed by `deploy/install-service`): restart it
+  with `systemctl --user restart stem` and read what it says with
+  `journalctl --user -u stem`. Never start `mix phx.server` ad hoc instead — a
+  hand-started server takes port 4010 from the unit and dies with the chat that
+  started it, and the unit is what the user watches.
 - When the user states a standing preference, rule or workflow ("whenever you…", "always…", "never…", "from now on…"), record it in this file in the same turn, as a bullet under "Always" (or in the matching `docs/agents/` file if it is topic-specific, then say so here). Don't just acknowledge it verbally. Then tell the user which file and line you updated.
 
 ## Read before you…
@@ -70,10 +76,11 @@ When the change is done and `mix precommit` passes, commit it and merge your
 branch into the trunk yourself, fast-forward only: `git push . HEAD:master` from
 the worktree, or, where this folder has `master` checked out for you,
 `git merge --ff-only chat/$ELIA_CHAT_ID` run here. Then restart the server
-(`mix phx.server` again) so it runs the new code — there is no deploy button and
-nothing reloads code on its own — and remove the worktree and its branch
-(`git worktree remove tmp/worktrees/$ELIA_CHAT_ID`, `git branch -d chat/$ELIA_CHAT_ID`),
-so a finished chat leaves neither behind. A branch that has not been merged is
+(`systemctl --user restart stem`) so it runs the new code — there is no deploy
+button and nothing reloads code on its own — and remove the worktree and its
+branch (`git worktree remove tmp/worktrees/$ELIA_CHAT_ID`,
+`git branch -d chat/$ELIA_CHAT_ID`), so a finished chat leaves neither behind.
+A branch that has not been merged is
 not finished work.
 
 ## Where things are
