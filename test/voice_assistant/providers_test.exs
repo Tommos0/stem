@@ -50,6 +50,39 @@ defmodule VoiceAssistant.ProvidersTest do
     assert {:error, _} = Providers.key(:stt, api_key: "")
   end
 
+  # PROV-14: a stage pointed at another provider than its configured one is
+  # built from that provider's own defaults, so the configured vendor's address
+  # and key reach no other vendor — which is what a lab page's choice does
+  # (`specs/lab.md`, LAB-7).
+  test "a stage pointed at another provider takes that provider's own defaults (PROV-14)" do
+    Application.put_env(:voice_assistant, :stt,
+      provider: Groq,
+      model: "whisper-large-v3",
+      api_key: "configured-key",
+      url: "https://vendor.example/v1",
+      options: [partial_interval_ms: 250]
+    )
+
+    # The provider it is configured with, and no provider named at all: its
+    # configuration as it stands, key and address included (PROV-6).
+    assert Providers.settings(:stt, Groq) == Providers.settings(:stt)
+    assert Providers.settings(:stt, nil) == Providers.settings(:stt)
+    assert Providers.settings(:stt, Groq)[:api_key] == "configured-key"
+    assert Providers.settings(:stt)[:url] == "https://vendor.example/v1"
+
+    # Another provider: its own defaults, under the stage's options, and not one
+    # setting of the configured vendor's.
+    sherpa = Providers.settings(:stt, VoiceAssistant.Speech.STT.Sherpa)
+
+    assert sherpa[:provider] == VoiceAssistant.Speech.STT.Sherpa
+    assert sherpa[:url] == VoiceAssistant.Speech.STT.Sherpa.defaults()[:url]
+    assert sherpa[:url] != "https://vendor.example/v1"
+    refute Keyword.has_key?(sherpa, :api_key)
+    assert sherpa[:model] == VoiceAssistant.Speech.STT.Sherpa.defaults()[:model]
+    # What is the stage's own rather than a vendor's still applies (PROV-6).
+    assert sherpa[:partial_interval_ms] == 250
+  end
+
   test "the proxy the environment names becomes the request options (PROV-10)" do
     assert Providers.req_options("http://127.0.0.1:34128") ==
              [finch: [conn_opts: [proxy: {:http, "127.0.0.1", 34128, []}]]]

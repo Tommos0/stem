@@ -7,11 +7,14 @@ defmodule VoiceAssistant.CallTest do
     FakeSTT,
     FakeTTS,
     Fixtures,
+    Providers,
     Recording,
     Session,
     TestAudio,
     TestTool
   }
+
+  alias VoiceAssistant.Speech.TTS.Piper
 
   setup do
     id = "call-#{System.unique_integer([:positive])}"
@@ -23,6 +26,35 @@ defmodule VoiceAssistant.CallTest do
   test "a call starts idle and says so (TURN-1, TURN-2)", %{id: id} do
     assert Call.state(id) == :idle
     assert_receive {:voice, {:state, :idle}}
+  end
+
+  # PROV-14: a stage the call is handed another provider for is that provider's
+  # own stage — its own address and none of the configured vendor's key — which
+  # is what a lab page's choice of the local voice does (`specs/lab.md`, LAB-7).
+  # The tree's own configuration is a vendor (PROV-6), so piper is another
+  # provider than the configured one; no stage is opened here, since what is
+  # asserted is the settings the call started its stage with.
+  test "a stage handed another provider starts from that provider's defaults (PROV-14)" do
+    refute Providers.settings(:tts)[:provider] == Piper
+
+    id = "call-#{System.unique_integer([:positive])}"
+
+    {:ok, pid} =
+      Call.start(id, self(),
+        stages: [],
+        tts: [provider: Piper, model: "en_US-lessac-medium", voice: "en_US-lessac-medium"]
+      )
+
+    on_exit(fn -> Call.close(id) end)
+
+    settings = :sys.get_state(pid).tts_settings
+
+    assert settings[:provider] == Piper
+    assert settings[:url] == Piper.defaults()[:url]
+    assert settings[:url] != Providers.settings(:tts)[:url]
+    assert settings[:api_key] == nil
+    assert settings[:model] == "en_US-lessac-medium"
+    assert settings[:voice] == "en_US-lessac-medium"
   end
 
   test "speech moves the call to listening (TURN-1, TURN-3)", %{id: id} do

@@ -29,13 +29,33 @@ defmodule VoiceAssistant.Providers do
   @doc "A stage's settings: its provider's defaults under what is configured (PROV-6)."
   @spec settings(atom()) :: keyword()
   def settings(stage) when stage in @stages do
-    configured = Application.get_env(:voice_assistant, stage) || []
+    configured = configured(stage)
 
     configured
     |> provider_module(stage)
     |> provider_defaults()
     |> Keyword.merge(configured)
     |> Keyword.merge(Keyword.get(configured, :options, []))
+  end
+
+  @doc """
+  A stage's settings for the provider it is pointed at (PROV-14).
+
+  A stage run with another provider than the one configuration gives it — a lab
+  page's choice, say — is built from that provider's own defaults under the
+  stage's `:options`, because the configured vendor's address, key, model and
+  voice are that vendor's own and reach no other: a local service is reached at
+  its own address and with no key at all. Pointed at the provider it is
+  configured with, or at none, the stage is given its configuration as it
+  stands (`settings/1`).
+  """
+  @spec settings(atom(), module() | nil) :: keyword()
+  def settings(stage, provider) when stage in @stages and is_atom(provider) do
+    configured = configured(stage)
+
+    if provider in [nil, provider_module(configured, stage)],
+      do: settings(stage),
+      else: provider_defaults(provider) |> Keyword.merge(Keyword.get(configured, :options, []))
   end
 
   @doc """
@@ -97,6 +117,8 @@ defmodule VoiceAssistant.Providers do
     headers = [{"proxy-authorization", "Basic " <> Base.encode64(userinfo)}]
     Keyword.put(conn_opts, :proxy_headers, headers)
   end
+
+  defp configured(stage), do: Application.get_env(:voice_assistant, stage) || []
 
   defp provider_module(configured, stage),
     do: Keyword.get(configured, :provider) || Map.get(@builtin, stage)

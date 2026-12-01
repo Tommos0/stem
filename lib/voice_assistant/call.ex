@@ -97,14 +97,24 @@ defmodule VoiceAssistant.Call do
     end
   end
 
+  # Each stage's settings: those of the provider the call was handed for it —
+  # a lab page's choice — or of the configured one when it was handed none
+  # (PROV-6, PROV-14). What the caller gave goes over them, and a choice of
+  # another provider than the configured one brings that provider's own
+  # defaults, so no configured vendor's address or key reaches another.
+  defp stage_settings(stage, opts) do
+    given = Keyword.get(opts, stage, [])
+    Providers.settings(stage, Keyword.get(given, :provider)) |> Keyword.merge(given)
+  end
+
   defp init(opts, session) do
     settings =
       Application.get_env(:voice_assistant, :voice, [])
       |> Keyword.merge(Keyword.get(opts, :voice, []))
 
-    stt = Providers.settings(:stt) |> Keyword.merge(Keyword.get(opts, :stt, []))
-    llm = Providers.settings(:llm) |> Keyword.merge(Keyword.get(opts, :llm, []))
-    tts = Providers.settings(:tts) |> Keyword.merge(Keyword.get(opts, :tts, []))
+    stt = stage_settings(:stt, opts)
+    llm = stage_settings(:llm, opts)
+    tts = stage_settings(:tts, opts)
 
     # The grant is read here and nowhere else: what this call offers the model is
     # what the user had granted when it started, for the whole of the call

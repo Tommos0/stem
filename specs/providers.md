@@ -50,6 +50,13 @@ thing all of them actually have in common.
   (`specs/piper.md`, PIPER); a stage that cannot reach its vendor — the service
   or the network — fails with a message naming the stage rather than raising
   (PROV-7).
+- **PROV-14** A stage pointed at a provider other than the one configuration
+  gives it — a lab page's choice, `specs/lab.md` LAB-7 — is built from that
+  provider's own defaults: the configured vendor's address, key, model and voice
+  reach no other vendor, so a local service is reached at its own address and
+  with no key at all. The stage's provider-neutral `:options` still apply to it,
+  and a stage pointed at the provider it is configured with keeps its
+  configuration as it stands.
 
 ## Configuration
 
@@ -76,6 +83,13 @@ A stage can also be pointed at a service on this machine, which has no vendor an
 no key: `specs/piper.md` (PIPER) configures it with the address to reach it at
 and nothing to authorise (PROV-13).
 
+That is why a stage's configuration describes the provider it names and no
+other: a stage run with another provider for one call (`specs/lab.md`, LAB-7) is
+built from that provider's own defaults under the stage's `:options`, and none of
+the configured vendor's settings reach it (PROV-14). A local service keeps its
+address in its own key (`:piper`, `:sherpa`), so nothing about it has to be said
+twice.
+
 The proxy is not a per-stage setting (PROV-10): a stage hands its request the
 proxy the environment names, because the HTTP client does not read those
 variables itself, and a network that needs one is otherwise a network where
@@ -94,7 +108,10 @@ every stage fails on name resolution.
 ## Implementation
 
 - `lib/voice_assistant/providers.ex` — the provider and the settings of each
-  stage (PROV-1, PROV-6, PROV-7)
+  stage, and the settings a stage is given for a provider other than the
+  configured one (PROV-1, PROV-6, PROV-7, PROV-14)
+- `lib/voice_assistant/call.ex` — each stage's settings from the provider the
+  call was handed for it, or from the configured one (PROV-14)
 - `lib/voice_assistant/speech/stt.ex` — the streaming behaviour (PROV-1,
   PROV-2, PROV-3)
 - `lib/voice_assistant/speech/stt/stream.ex` — the handle the pipeline feeds and
@@ -129,10 +146,10 @@ every stage fails on name resolution.
 
 ## Tests
 
-- `test/voice_assistant/providers_test.exs` (PROV-1, PROV-6, PROV-7, PROV-10) — each stage's provider comes from configuration and the call's own modules name no vendor; a key comes from the stage's options or its configuration, and a missing one is reported by name rather than raised; the proxy the environment names becomes the request options the HTTP client takes, and a value that is not a URL is no proxy rather than a crash.
+- `test/voice_assistant/providers_test.exs` (PROV-1, PROV-6, PROV-7, PROV-10, PROV-14) — each stage's provider comes from configuration and the call's own modules name no vendor; a key comes from the stage's options or its configuration, and a missing one is reported by name rather than raised; a stage pointed at a provider other than its configured one takes that provider's own defaults — a local service's address rather than the configured vendor's, and none of that vendor's key — while the stage's `:options` still apply and a stage pointed at the provider it is configured with keeps its configuration; the proxy the environment names becomes the request options the HTTP client takes, and a value that is not a URL is no proxy rather than a crash.
 - `test/voice_assistant/speech/stt_test.exs` (PROV-2, PROV-3, PROV-9, PROV-11) — a stage is opened, fed audio and sends hypotheses before the speech ends, and a final on close of speech; it asks its vendor on `:partial_interval_ms` and waits for an answer rather than asking again for each hypothesis it has emitted; a partial carries only what successive hypotheses agree on, so a vendor that revises an earlier word does not take back a transcript already read, while the final is that vendor's own transcription; closing it abandons the stream with no further events; a provider's failure or malformed hypothesis arrives as an event and never as a crash.
 - `test/voice_assistant/speech/stt/groq_test.exs` (PROV-7, PROV-8, PROV-9) — the request built against an in-process `Plug`: the WAV the audio is wrapped in, the model and the bearer key, and the transcript parsed out of the response; a missing key, an HTTP error and an unexpected payload each come back as an error.
-- `test/voice_assistant/call_test.exs` (PROV-3) — the call opens the configured stage and passes the hypotheses and the final it emits to the socket.
+- `test/voice_assistant/call_test.exs` (PROV-3, PROV-14) — the call opens the configured stage and passes the hypotheses and the final it emits to the socket; and a stage the call is handed another provider for is started with that provider's own settings, so a choice of another vendor reaches it at its own address and with none of the configured vendor's key.
 - `test/voice_assistant/chat/llm_test.exs` (PROV-2, PROV-4) — a model stage is opened, given a context, read as text deltas and a tool call arrive, and closed at the stop reason; closing it ends the stream and stopping it abandons it rather than waiting for the rest.
 - `test/voice_assistant/chat/llm/openrouter_test.exs` (PROV-4, PROV-7, PROV-8, PROV-9, PROV-10) — the request built and the answer parsed against an in-process `Plug`: the model and the messages sent, the bearer key, and the text deltas, the tool call and the stop reason read out of a streamed body; a missing key, an HTTP error and an unexpected payload each come back as an error rather than a crash.
 - `test/voice_assistant/speech/tts_test.exs` (PROV-2, PROV-5, PROV-9, PROV-12) — a stage is opened, given clauses and read as the audio for them arrives, framed as the transport writes (XPORT-2); a clause whose audio the provider hands over in parts is framed as the parts arrive, so its first frames are out before the provider has finished; two clauses are spoken in the order they were given, one request at a time; closing ends the stream once what was given is spoken; stopping abandons the clause in flight, so the vendor is asked for nothing more; a provider that fails, raises or never answers arrives as an event and never as a crash.
