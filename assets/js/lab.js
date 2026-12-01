@@ -435,6 +435,41 @@ export function mountLab() {
     if (message.kind === "tts" && runs("tts")) pushLine(`voice: ${message.text}`)
   }
 
+  // A picker's models and voices are the ones its vendor has (LAB-32): changing
+  // the vendor offers that vendor's, and keeps the model on show when that
+  // vendor has it too (LAB-33). The choices are the server's, written into the
+  // picker, so the page offers what configuration offers and nothing else — a
+  // model left on show from a vendor that does not serve it would be a call
+  // refused at its start (LAB-8).
+  const offer = (el, names) => {
+    if (!el) return
+    const had = el.value
+    el.replaceChildren(...names.map((name) => new Option(name, name)))
+    if (names.includes(had)) el.value = had
+  }
+
+  const mountPickers = () => {
+    for (const stage of page.stages) {
+      const picker = document.getElementById(`lab-picker-${stage}`)
+      const vendorEl = document.getElementById(`lab-vendor-${stage}`)
+      if (!picker || !vendorEl) continue
+
+      let vendors = []
+      try {
+        vendors = JSON.parse(picker.dataset.vendors || "[]")
+      } catch (_error) {
+        vendors = []
+      }
+
+      vendorEl.addEventListener("change", () => {
+        const vendor = vendors.find((entry) => entry.name === vendorEl.value)
+        if (!vendor) return
+        offer(document.getElementById(`lab-model-${stage}`), vendor.models || [])
+        offer(document.getElementById(`lab-voice-${stage}`), vendor.voices || [])
+      })
+    }
+  }
+
   // The choice the page is showing, taken when the call starts and applying to
   // the call it started (LAB-9): the next call reads the pickers again.
   const choices = () => {
@@ -592,6 +627,8 @@ export function mountLab() {
       }
     })
   }
+
+  mountPickers()
 
   if (textInput && sendButton) {
     const sendText = async () => {

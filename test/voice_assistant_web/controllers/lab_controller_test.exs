@@ -129,6 +129,41 @@ defmodule VoiceAssistantWeb.LabControllerTest do
     end
   end
 
+  # LAB-32: a picker carries every vendor's models and — for synthesis — its
+  # voices, which is what the page offers when its vendor changes (LAB-33): the
+  # choices are the server's, so the client invents none of them.
+  test "a picker carries each vendor's models and voices (LAB-32)", %{conn: conn} do
+    pickers =
+      for page <- Lab.pages(),
+          stage <- page.stages,
+          vendors = Lab.pickable(stage),
+          vendors != [] do
+        {page, stage, vendors}
+      end
+
+    assert pickers != []
+
+    for {page, stage, vendors} <- pickers do
+      body = conn |> get(page.route) |> html_response(200)
+
+      carried =
+        body
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("#lab-picker-#{stage}")
+        |> LazyHTML.attribute("data-vendors")
+        |> List.first()
+
+      offered = Jason.decode!(carried)
+      assert Enum.map(offered, & &1["name"]) == Enum.map(vendors, & &1.name)
+
+      for vendor <- vendors do
+        entry = Enum.find(offered, &(&1["name"] == vendor.name))
+        assert entry["models"] == vendor.models
+        assert entry["voices"] == vendor.voices
+      end
+    end
+  end
+
   # LAB-6, LOG-6: a page carries the call's log, and its length is
   # configuration, handed to the client.
   test "a page carries the log pane, of the length configuration sets (LAB-6, LOG-6)", %{

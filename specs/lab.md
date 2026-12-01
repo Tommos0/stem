@@ -120,6 +120,14 @@ own line gives (LAB-13, LAB-30).
   first `audio_ms` of that utterance's capture — when the user asks it to and
   never as it arrives (LAB-16), and a request whose audio the capture does not
   hold in full (LAB-17) plays what it holds.
+- **LAB-32** A picker carries, for each vendor it offers, that vendor's models
+  and — for synthesis — its voices, so the page can offer the choices the
+  vendor it is set to really has without asking the server (LAB-7).
+- **LAB-33** Changing a picker's vendor offers that vendor's models, and its
+  voices for synthesis, keeping the model on show when the new vendor has it
+  too; a model the chosen vendor does not offer is not one the page leaves on
+  show, so the choice a call is started with names a vendor and a model that
+  vendor offers (LAB-7, LAB-8).
 
 ## Configuration
 
@@ -161,13 +169,13 @@ own line gives (LAB-13, LAB-30).
 - `lib/voice_assistant_web/socket_events.ex` — a level sample as the message the
   page is sent (LAB-25)
 - `lib/voice_assistant_web/controllers/lab_controller.ex` — the pages and their
-  pickers (LAB-2, LAB-7, LAB-10)
+  pickers (LAB-2, LAB-7, LAB-10, LAB-32)
 - `assets/js/lab.js` — the trace: the lanes, the rows, the raw input, holding
   it still and saving it (LAB-21, LAB-22, LAB-23, LAB-27, LAB-28)
 - `lib/voice_assistant_web/lab_socket.ex` — the socket that fixes the stages a
   call runs (LAB-1, LAB-3, LAB-4)
 - `assets/js/lab.js` — the page's client: the text box as input, the pickers,
-  the panes and the sections (LAB-3, LAB-4, LAB-5, LAB-16)
+  the panes and the sections (LAB-3, LAB-4, LAB-5, LAB-16, LAB-33)
 - `lib/voice_assistant/call.ex` — the audio a call keeps for the page that asked
   for it, and the level it reached (LAB-13, LAB-14, LAB-17)
 
@@ -191,6 +199,9 @@ own line gives (LAB-13, LAB-30).
   LAB-22, LAB-23) — a page carries the trace's timeline with a lane per source
   and its rows, and the raw input's pane on a page whose input is the microphone
   and not on one whose input is text.
+- `test/voice_assistant_web/controllers/lab_controller_test.exs` (LAB-32) — a
+  picker carries each vendor it offers, with that vendor's models and, for
+  synthesis, its voices.
 - `test/voice_assistant/call_test.exs` (LAB-29, LAB-30) — the level samples
   reach the socket while the outbound audio keeps flowing (LOG-4); and a
   request's line and the capture of its utterance name the same utterance.
@@ -202,6 +213,8 @@ own line gives (LAB-13, LAB-30).
   is (LAB-16).
 - No test: LAB-31 — playing a request's audio is the browser's, as playing a
   capture is (LAB-16).
+- No test: LAB-33 — offering a vendor's models and voices when the picker's
+  vendor changes is the browser's, and nothing here runs a browser (XPORT-7).
 - No test: LAB-11 — that the lab drives the same call process, detector and
   stage handles as the full page is the shape of the code rather than a
   behaviour a test can see: the lab's own tests run those same modules.
