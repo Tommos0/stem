@@ -53,3 +53,33 @@ test nor a `No test:` line.
   pipeline — the thing being measured is the pipeline.
 - `:telemetry` spans per stage are the second instrument, for finding *which*
   stage ate the budget once the total is known.
+
+## Looking at a lab page in a real browser
+
+The lab's pages are the one part of the tree no test covers (`specs/lab.md`,
+`No test:` for LAB-16, LAB-28, LAB-31, LAB-33 — "nothing here runs a browser"),
+so a change to `assets/js/` is unchecked until someone opens the page. Twice now
+the only bug was one a browser shows and `mix test` cannot: a handler that never
+ran, and (this one) a helper `lab-trace.js` defined but never exported.
+
+A headless Chromium can stand in, and it is worth doing before saying a lab
+change is done. `playwright` is installed at `~/.local/lib/node_modules` and
+`chromium` at `/usr/bin/chromium` — both outside the jail, and a browser has to
+reach the server's loopback, so the command runs with `jail: false`:
+
+    node /home/ai/stem/tmp/lab_check.js   # throwaway, not committed
+
+- `--use-fake-ui-for-media-stream` grants the microphone without a click on a
+  dialog, `--autoplay-policy=no-user-gesture-required` lets the reply play, and
+  `--use-file-for-fake-audio-capture=<a 16-bit WAV>` feeds a *microphone* real
+  speech instead of Chromium's beep. Give the WAV a leading and trailing silence
+  and it loops: the silence is what ends the utterance, and with enough of it
+  after the speech the reply is not cut off by the next loop's barge-in.
+- Without the flag, the fake device's beep does not cross the detector's
+  threshold: frames arrive and the level bar moves, but no utterance is ever
+  detected, which looks like a broken capture and is not.
+- Listen for `pageerror`, not only for what the page shows: this bug's whole
+  trace was one `TypeError` on a `page.on("pageerror")` and a pane that rendered
+  anyway. Read the log pane, the trace's entry count, and whether the `<audio>`
+  element's `currentTime` is moving — a page whose audio never plays looks
+  exactly like one whose audio plays to a sink nobody hears.
