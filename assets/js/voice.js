@@ -270,6 +270,17 @@ export function mountCall() {
       video: false,
     })
 
+    // XPORT-11: a constraint is a request, and what the browser did with it is
+    // only in the track's settings. A page whose echo cancellation did not come
+    // on plays the assistant's own voice back into the detector, so the user is
+    // told in the log rather than left with a call that answers itself.
+    const applied = stream.getAudioTracks()[0]?.getSettings?.() || {}
+    notice(
+      applied.echoCancellation
+        ? "the microphone cancels echo, as asked"
+        : "this browser did not turn on echo cancellation: the assistant can hear itself — use a headset, or check the microphone settings for this site",
+    )
+
     const source = ctx.createMediaStreamSource(stream)
     // One output, muted: a worklet with no outputs is not guaranteed to be
     // pulled by every browser, and an unpulled one posts no frames at all.

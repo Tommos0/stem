@@ -42,6 +42,15 @@ defmodule VoiceAssistant.Audio do
     loudest / 32_768
   end
 
+  @doc """
+  Silence the length of `frame`, which is what a frame the call knows is its own
+  playout becomes for the detector (`specs/turn-taking.md`, TURN-16): the timing
+  it carried is kept, and its audio is dropped.
+  """
+  @spec muted(binary()) :: binary()
+  def muted(frame) when is_binary(frame),
+    do: :binary.copy(<<0::signed-little-16>>, div(byte_size(frame), 2))
+
   @doc "How many bytes one frame of `ms` holds."
   def frame_bytes(sample_rate, ms), do: div(sample_rate * ms, 1000) * 2
 

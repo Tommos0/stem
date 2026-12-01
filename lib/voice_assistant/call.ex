@@ -20,6 +20,7 @@ defmodule VoiceAssistant.Call do
   alias VoiceAssistant.{
     Audio,
     CallLog,
+    Echo,
     Pipeline,
     Providers,
     Recording,
@@ -135,6 +136,7 @@ defmodule VoiceAssistant.Call do
       playout_lead_ms: Keyword.get(settings, :playout_lead_ms, 60),
       idle_timeout_ms: Keyword.get(settings, :idle_timeout_ms, 120_000),
       vad: VAD.new(Keyword.get(settings, :vad, [])),
+      echo: Echo.new(Keyword.get(settings, :echo, [])),
       started_at: now(),
       voice: settings,
       stages: Keyword.get(opts, :stages, [:stt, :llm, :tts]),
@@ -227,7 +229,13 @@ defmodule VoiceAssistant.Call do
         else: state
 
     send(state.socket, {:voice, {:audio, frame}})
-    {:noreply, record_audio(state, :out, frame)}
+
+    # TURN-14: what the call plays is the reference the inbound stream is judged
+    # against, so the level of every frame it writes is kept with the moment it
+    # was written.
+    echo = Echo.write(state.echo, now(), Audio.rms(frame))
+
+    {:noreply, record_audio(%{state | echo: echo}, :out, frame)}
   end
 
   def handle_info({:utterance_done, ref}, %{utterance: ref} = state),
@@ -355,7 +363,18 @@ defmodule VoiceAssistant.Call do
 
   defp frame(state, frame) do
     state = record_audio(state, :in, frame)
-    {vad, event} = VAD.push(state.vad, frame)
+
+    # TURN-14 to TURN-17: a frame the gate counts as the assistant's own audio
+    # reaches the detector as silence — no onset, no spoken audio, no stage —
+    # and every frame above the bar is fed as it is, so a barge-in is still
+    # heard while the assistant speaks. The record keeps the frame either way
+    # (REC-4) and the level the page is shown is the one measured (LAB-13), so
+    # only what the detector hears is substituted.
+    {verdict, echo} = Echo.judge(state.echo, now(), Audio.rms(frame))
+    state = %{state | echo: echo}
+    heard = if verdict == :own, do: Audio.muted(frame), else: frame
+
+    {vad, event} = VAD.push(state.vad, heard)
     state = %{state | vad: vad} |> measure_level(frame)
 
     case event do
@@ -365,7 +384,7 @@ defmodule VoiceAssistant.Call do
           event: "start",
           level: VAD.level(vad)
         })
-        |> speech_start(frame)
+        |> speech_start(heard)
 
       :speech_end ->
         state
@@ -378,10 +397,10 @@ defmodule VoiceAssistant.Call do
       {:error, message} ->
         state
         |> log("detector", "error", message, %{event: "error"})
-        |> collect(frame)
+        |> collect(heard)
 
       :none ->
-        collect(state, frame)
+        collect(state, heard)
     end
   end
 
@@ -614,6 +633,7 @@ defmodule VoiceAssistant.Call do
         state
         |> log("call", "timing", text, figures)
         |> write("timing", figures)
+        |> log_echo()
 
       send(state.socket, {:voice, {:timing, ms}})
       state
@@ -639,6 +659,7 @@ defmodule VoiceAssistant.Call do
     state
     |> stop_stage()
     |> Map.put(:buffer, [])
+    |> log_echo()
   end
 
   ## the speech-to-text stage
@@ -1018,6 +1039,23 @@ defmodule VoiceAssistant.Call do
   defp log(state, source, kind, text, figures \\ %{}) do
     notify(state, {:log, CallLog.line(state.started_at, source, kind, text, figures)})
     record(state, %{source: source, kind: kind, text: text, figures: figures})
+  end
+
+  # TURN-18: what the gate made of a reply, once, when the reply ends — the
+  # estimate it ran with and how much of what came in it counted as the
+  # assistant's own voice, which is the figure a room is read from when a page's
+  # echo cancellation turns out not to be running.
+  defp log_echo(state) do
+    %{estimate: estimate, own_frames: frames, loudest: loudest} = Echo.summary(state.echo)
+
+    state =
+      log(state, "detector", "echo", "echo gate: #{frames} frames of own audio", %{
+        estimate: estimate,
+        own_frames: frames,
+        loudest: loudest
+      })
+
+    %{state | echo: Echo.reset(state.echo)}
   end
 
   # One event of the record (REC-6): the source, kind, text and figures of the

@@ -106,7 +106,9 @@ defmodule VoiceAssistant.CallTest do
     assert_receive {:voice, {:state, :speaking}}, 500
     assert_receive {:voice, {:audio, _}}, 500
 
-    TestAudio.feed(id, TestAudio.tone(60))
+    # Over the reply's own audio, which is the level a barge-in has to clear
+    # while the call is playing (TURN-16, TURN-17).
+    TestAudio.feed(id, TestAudio.barge_in(60))
 
     assert_receive {:voice, {:interrupted, %{reason: :barge_in}}}, 500
     assert_receive {:voice, {:state, :listening}}, 500
@@ -128,6 +130,56 @@ defmodule VoiceAssistant.CallTest do
     TestAudio.feed(id, TestAudio.tone(60))
 
     assert_receive {:voice, {:state, :listening}}, 500
+    assert Call.state(id) == :listening
+  end
+
+  # TURN-8, TURN-14, TURN-16, TURN-18: a page whose speakers put the reply back
+  # into the microphone plays the call its own audio. It is counted as the
+  # assistant's own — no onset, no second utterance and no barge-in on the reply
+  # that produced it — and the reply's end says what the gate made of it.
+  test "the call's own playout comes back in as the assistant's own audio (TURN-8, TURN-14, TURN-16, TURN-18)" do
+    {id, _pid} = start_call(llm: [deltas: ["One."]], tts: [audio: TestAudio.tone(400)])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+    assert_receive {:voice, {:state, :speaking}}, 2_000
+
+    # The frames the call has written, played straight back into it: what a
+    # speaker in the same room does, a frame or two late.
+    TestAudio.feed(id, played(6), 20)
+
+    refute_receive {:voice, {:interrupted, _}}, 300
+
+    # The gate's own line, once the reply is over: the frames it counted as the
+    # assistant's own audio and the level it expected them to be at the most.
+    assert_receive {:voice, {:log, %{kind: "echo"} = line}}, 5_000
+    assert line.figures["own_frames"] >= 6
+    assert line.figures["estimate"] > 0
+    assert line.figures["loudest"] > 0
+
+    # And the turn ended as a turn ends, in listening, with no second utterance
+    # opened on the echo (TURN-16).
+    assert_receive {:voice, {:state, :listening}}, 5_000
+  end
+
+  # TURN-17: the gate is not half-duplex — a voice over the reply is heard over
+  # its own echo, and interrupts it.
+  test "a voice over the reply is still a barge-in (TURN-17)" do
+    {id, _pid} = start_call(llm: [deltas: ["One."]], tts: [audio: TestAudio.tone(400)])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+    assert_receive {:voice, {:state, :speaking}}, 2_000
+
+    # The reply's own frames first, so the gate has heard its playout come back
+    # and measured what it costs...
+    TestAudio.feed(id, played(4), 20)
+    refute_receive {:voice, {:interrupted, _}}, 100
+
+    # ...and then a voice louder than that, which is the user's.
+    TestAudio.feed(id, TestAudio.barge_in(60))
+
+    assert_receive {:voice, {:interrupted, %{reason: :barge_in}}}, 1_000
     assert Call.state(id) == :listening
   end
 
@@ -181,7 +233,9 @@ defmodule VoiceAssistant.CallTest do
     TestAudio.feed(id, TestAudio.silence(120))
     assert_receive {:voice, {:state, :speaking}}, 1000
 
-    TestAudio.feed(id, TestAudio.tone(60))
+    # Louder than the reply's own audio, which is what barge-in means once the
+    # call judges its playout against what comes back (TURN-16, TURN-17).
+    TestAudio.feed(id, TestAudio.barge_in(60))
 
     assert_receive {:voice, {:interrupted, %{reason: :barge_in}}}, 500
     refute_receive {:voice, {:final, _}}, 300
@@ -507,7 +561,7 @@ defmodule VoiceAssistant.CallTest do
 
     # A second utterance is a second number, so a request's line and a capture
     # cannot be put together across utterances.
-    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.barge_in(60))
     TestAudio.feed(id, TestAudio.silence(120))
 
     assert_receive {:voice, {:capture, %{utterance: 2}}}, 2_000
@@ -702,7 +756,7 @@ defmodule VoiceAssistant.CallTest do
     # the barge-in caused.
     flush_voice()
 
-    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.barge_in(60))
 
     assert_receive {:voice, {:interrupted, %{reason: :barge_in}}}, 1_000
     assert_receive {:voice, {:log, %{kind: "state", text: "listening"}}}, 1_000
@@ -1215,6 +1269,21 @@ defmodule VoiceAssistant.CallTest do
   # before the send that put it there returns, and `Call.start/3` returns after
   # the call's `init/1` has sent its first events, so there is nothing to wait
   # for here.
+  # The frames the call has written, in the order it wrote them: what a speaker
+  # in the same room gives back, fed straight back in (TURN-14).
+  defp played(count), do: collect_played(count, [])
+
+  defp collect_played(count, acc) when length(acc) == count,
+    do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+
+  defp collect_played(count, acc) do
+    receive do
+      {:voice, {:audio, frame}} -> collect_played(count, [frame | acc])
+    after
+      2_000 -> acc |> Enum.reverse() |> IO.iodata_to_binary()
+    end
+  end
+
   defp flush_voice do
     receive do
       {:voice, _} -> flush_voice()

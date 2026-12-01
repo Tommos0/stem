@@ -15,6 +15,11 @@ defmodule VoiceAssistant.TestAudio do
     end
   end
 
+  # The tone a test barges in with: louder than the audio a reply plays
+  # (`tone/2`'s default), because a frame the echo gate can hear over its own
+  # playout is the only one that is the user's (TURN-16, TURN-17).
+  def barge_in(ms), do: tone(ms, 26_000)
+
   def frames(pcm, ms \\ 20), do: VoiceAssistant.Audio.frames(pcm, @rate, ms)
 
   def feed(call, pcm, ms \\ 20) do

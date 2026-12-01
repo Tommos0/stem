@@ -70,6 +70,26 @@ middle of a sentence: a clause break is not the end of a turn.
   them (`specs/sherpa.md`, SHERPA-9) — and the level-based one is what a call
   runs when none is named.
 
+- **TURN-14** A call keeps a reference of the audio it is playing out: the
+  level of every outbound frame it writes, and when it wrote it, for
+  `:echo_window_ms`.
+- **TURN-15** While that reference holds audio, the call estimates the echo its
+  playout puts in the inbound stream as the largest ratio of an inbound frame's
+  level to the loudest level in the reference, over the frames it counted as its
+  own audio in that window, and never as more than `:echo_ratio_max` of that
+  level: what has been counted can lower the estimate, not raise it above the
+  worst case. While it has counted no frame that carried a level at all — none,
+  or nothing but digital silence, which says nothing about a room — the estimate
+  is `:echo_ratio_max` of the loudest level in the reference.
+- **TURN-16** An inbound frame whose level is not above `:echo_margin` times the
+  echo estimate is the assistant's own audio: it confirms no onset, adds nothing
+  to an utterance's spoken audio and opens no stage.
+- **TURN-17** An inbound frame above that bar is fed to the detector as it is, so
+  a barge-in is still heard while the assistant speaks (TURN-4).
+- **TURN-18** A reply's echo gate is logged once, when the reply ends, with the
+  estimate it ran with, the number of inbound frames it counted as the
+  assistant's own audio and the loudest of them (LOG-1).
+
 ## Terms
 
 - **Barge-in** — the user starting to speak while the assistant is speaking or
@@ -81,6 +101,13 @@ middle of a sentence: a clause break is not the end of a turn.
 - **Hold** — the audio kept between two utterances beyond the pre-roll: the
   frames the detector did not call silence, so that a word the pre-roll missed is
   still the next utterance's first audio.
+- **Echo reference** — the levels of the outbound frames a call has recently
+  written, and when it wrote them (TURN-14).
+- **Echo estimate** — the level at the microphone a call expects its own playout
+  to produce, from the echo reference and the ratio it has measured against it
+  (TURN-15).
+- **Echo gate** — the comparison of an inbound frame with the echo estimate,
+  which decides whether the frame is the assistant's own audio (TURN-16, TURN-17).
 
 ## Configuration
 
@@ -113,6 +140,16 @@ middle of a sentence: a clause break is not the end of a turn.
 - `:provider` — the detector a call runs (TURN-13): `VoiceAssistant.VAD.Energy`
   by default, or `VoiceAssistant.VAD.Silero`, whose own defaults lie under the
   shared windows above (`specs/sherpa.md`, SHERPA-10)
+- `:echo_window_ms` — 400 (TURN-14), longer than the page's playout lead and the
+  room's tail together, so the reference still holds the audio an inbound frame's
+  echo came from
+- `:echo_ratio_max` — 1.0 (TURN-15), the ratio assumed before the call has
+  counted an inbound frame as its own: as loud as what is played, which is the
+  worst a room can do and errs towards calling the assistant's own audio the
+  assistant's
+- `:echo_margin` — 2.0 (TURN-16), how far above the echo estimate an inbound
+  frame has to be to count as the user's: +6 dB, so echo that swells with the
+  reply is still the assistant's and a voice over it is not
 
 ## Out of scope
 
@@ -121,9 +158,16 @@ middle of a sentence: a clause break is not the end of a turn.
 - More than one speaker, and telling speakers apart.
 - Backchannels ("mm-hm") the assistant emits while the user talks.
 
+## Stored data
+
+The echo gate adds figures to a detector log line and writes no new transcript
+kind (CONV-2), so a session written before it still reads: backward compatible,
+no migration.
+
 ## Tests
 
-- `test/voice_assistant/call_test.exs` (TURN-1, TURN-2, TURN-3, TURN-4, TURN-5, TURN-8, TURN-10, TURN-11, TURN-12) — the four states and the events that announce them, speech moving the call between them, barge-in out of both `speaking` and `thinking`, the echo loop settling back to `listening` instead of transcribing its own output, the pre-roll inside the audio a confirmed utterance sends, an utterance too short to count leaving no stage, no transcript and no reply, the audio held between two utterances losing only silence and being bounded, and the recorded sample (`test/fixtures/jfk`) reaching a stage as one utterance at the shipped window.
+- `test/voice_assistant/call_test.exs` (TURN-1, TURN-2, TURN-3, TURN-4, TURN-5, TURN-8, TURN-10, TURN-11, TURN-12, TURN-14, TURN-16, TURN-17, TURN-18) — the four states and the events that announce them, speech moving the call between them, barge-in out of both `speaking` and `thinking`, the echo loop settling back to `listening` instead of transcribing its own output, the pre-roll inside the audio a confirmed utterance sends, an utterance too short to count leaving no stage, no transcript and no reply, the audio held between two utterances losing only silence and being bounded, and the recorded sample (`test/fixtures/jfk`) reaching a stage as one utterance at the shipped window; a call whose own outbound frames are fed straight back in counts them as its own audio, so no onset, no stage and no interrupted reply, while a frame louder than the bar over its playout is still a barge-in, and each reply logs the gate's figures.
+- `test/voice_assistant/echo_test.exs` (TURN-15) — the estimate from the echo reference: with nothing counted yet it is the worst a room can do, a burst of echo lowers it to what was measured, and a loud frame over the playout does not raise it.
 - `test/voice_assistant/vad_test.exs` (TURN-3, TURN-10) — onset only after the confirmation window, a run shorter than it that never starts speech, the silence window that ends an utterance, and the pause inside it that must not.
 - No test: TURN-6, TURN-7 — what an interrupted reply leaves behind is a question about the transcript, which arrives in phase 7 (`specs/conversation.md`, CONV-3); there is nothing yet to leave a mark in.
 - No test: TURN-9 — the idle timeout is implemented (`lib/voice_assistant/call.ex`) but a test waits out a real timeout or reaches into a timer, so it gets its short configured value with the rest of the harness (phase 6, `specs/harness.md`).

@@ -49,6 +49,9 @@ with a gap every few frames is heard as a crackle rather than as a loss.
   where the one before it ended, and falls back on the clock only when they have
   fallen behind it. What the page has queued is discarded when the reply is
   interrupted (`specs/turn-taking.md`, TURN-4), and not when a turn ends.
+- **XPORT-11** The page reads the captured track's settings back once capture
+  has started and says in its log whether the browser applied acoustic echo
+  cancellation, with what to do about it when it did not.
 
 ## Configuration
 
@@ -89,4 +92,5 @@ REC-4, REC-5). Nothing the transport itself holds outlives the call.
 - `test/voice_assistant/audio_test.exs` (XPORT-2) — the PCM16 16 kHz framing, 640 bytes for 20 ms and 3200 for the 100 ms cap.
 - No test: XPORT-5 — a binary frame carries no call id at all (XPORT-2), so a socket has only the call it started and there is no wire form yet for a frame addressed elsewhere; it is decided with the session work (XPORT-1, `specs/auth.md`).
 - No test: XPORT-6 — the page carrying the controls is a plain controller page, not a LiveView (`test/voice_assistant_web/controllers/page_controller_test.exs`), so there is nothing to keep silent yet.
+- No test: XPORT-11 — what the browser did with the constraint is the browser's (`specs/turn-taking.md`, TURN-14 for what the call does instead).
 - No test: XPORT-7 — echo cancellation, noise suppression and resampling are the browser's and testing them needs a browser; the server sees only their output (XPORT-2).

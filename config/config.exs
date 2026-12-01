@@ -70,6 +70,11 @@ config :voice_assistant, :voice,
   # The window that ends an utterance is longer than a pause a speaker leaves
   # inside a sentence (TURN-3).
   vad: [speech_threshold: 0.045, end_threshold: 0.02, silence_ms: 1200, onset_confirm_ms: 120],
+  # The gate against the call's own playout (TURN-14 to TURN-18): how long the
+  # reference of what was played is kept, the echo ratio assumed until one has
+  # been measured, and how far above the estimate a frame has to be to be the
+  # user's rather than the assistant's own audio.
+  echo: [echo_window_ms: 400, echo_ratio_max: 1.0, echo_margin: 2.0],
   # The gate against noise (TURN-10, TURN-11): the audio kept from before a
   # confirmed onset, and the least speech worth a request to a vendor.
   pre_roll_ms: 300,

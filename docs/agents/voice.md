@@ -88,10 +88,24 @@ streaming however it is documented.
   than `:min_utterance_ms` above the threshold is dropped, its stage stopped
   rather than closed, so no vendor is asked for a final. That, and not the
   threshold, is what keeps a cough out of the transcript.
-- Never let the assistant's own output reach the detector (`TURN-8`). The
-  browser's echo cancellation handles the acoustic path; the server-side guard
-  is that outbound frames are only ever written to the socket, never fed back
-  into the utterance's input.
+- Never let the assistant's own output reach the detector (`TURN-8`). Two
+  guards, and neither is enough alone. The browser's echo cancellation is the
+  first (`XPORT-7`), but a constraint is a request: read
+  `track.getSettings().echoCancellation` back and say so in the log
+  (`XPORT-11`), because a Linux/Chrome combination that ignores it silently is
+  how a call ends up transcribing itself. The second is the gate in
+  `VoiceAssistant.Echo` (`TURN-14` to `TURN-18`): the call keeps the levels of
+  the frames it wrote and estimates what they are at the microphone, and a frame
+  under `:echo_margin` times that estimate reaches the detector as silence
+  (`Audio.muted/1`) — not dropped, so the record and the level trace still hold
+  the real audio. The estimate is measured from what comes back
+  (`:echo_ratio_max` is the worst case assumed before anything is), so a page
+  whose cancellation runs has a bar a normal voice clears and one without it
+  needs a voice louder than its speaker.
+- Barge-in and the gate pull against each other, and the tests say where the
+  line is: a test that barges in feeds `TestAudio.barge_in/1`, louder than the
+  reply's own audio, because a frame at the level of the playout is
+  indistinguishable from echo (`TURN-16`, `TURN-17`).
 - Headset vs. speaker is the difference between working and not. Test on a
   laptop's own speakers, which is the worst case a user will actually have.
 
