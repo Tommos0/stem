@@ -282,9 +282,14 @@ defmodule VoiceAssistant.Call do
   @impl true
   def handle_cast({:audio, frame}, state), do: {:noreply, frame(state, frame)}
 
+  # TURN-19 to TURN-21: a message the user typed is a turn of its own. What is
+  # in flight goes first — a reply being spoken stops at once, and an utterance
+  # being collected is stopped rather than transcribed (TURN-20) — and the idle
+  # timeout starts again, so a call the user is typing in does not end for want
+  # of speech (TURN-21).
   def handle_cast({:text, text}, state) do
-    state = if state.state in [:thinking, :speaking], do: interrupt(state, :text), else: state
-    {:noreply, text_turn(state, text)}
+    state = if state.state == :idle, do: state, else: interrupt(state, :typed)
+    {:noreply, state |> arm_idle() |> text_turn(text)}
   end
 
   def handle_cast(:close, state),
@@ -624,16 +629,21 @@ defmodule VoiceAssistant.Call do
     end
   end
 
-  # LAB-3: a turn that starts from text has no speech to detect and nothing to
-  # transcribe, so the text is the turn's transcript. The turn's start is
-  # stamped like the end of speech, which is what the time to its first audio
-  # is measured from (TURN-3).
+  # LAB-3, TURN-19: a turn that starts from text has no speech to detect and
+  # nothing to transcribe, so the text is the turn's transcript. The turn's
+  # start is stamped like the end of speech, which is what the time to its
+  # first audio is measured from (TURN-3). The line says the turn was typed
+  # rather than spoken (CONV-11).
   defp text_turn(state, text) do
     if reply_stages?(state) do
       state =
         state
         |> enter_turn()
-        |> write("final", %{transcript: text, characters: String.length(text)})
+        |> write("final", %{
+          transcript: text,
+          characters: String.length(text),
+          input: "typed"
+        })
 
       {:ok, pid, ref} = start_utterance(state, transcript: text)
       %{state | utterance: ref, utterance_pid: pid}
@@ -724,8 +734,16 @@ defmodule VoiceAssistant.Call do
   # streams are children of it, so a barge-in closes both rather than leaving
   # one to be read later.
   defp interrupt(state, reason) do
+    # What stopped it is in the line: a voice over the assistant's own (TURN-4)
+    # or a message typed over it (TURN-20).
+    {source, kind, text} =
+      case reason do
+        :typed -> {"call", "typed", "typed while #{state.state}"}
+        _speech -> {"detector", "barge_in", "spoken over while #{state.state}"}
+      end
+
     state =
-      log(state, "detector", "barge_in", "spoken over while #{state.state}", %{
+      log(state, source, kind, text, %{
         level: VAD.level(state.vad),
         from: to_string(state.state)
       })

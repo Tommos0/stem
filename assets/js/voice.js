@@ -23,8 +23,11 @@ export function mountCall() {
   const timingEl = document.getElementById("call-timing")
   const transcriptEl = document.getElementById("call-transcript")
   const logEl = document.getElementById("call-log")
+  const textForm = document.getElementById("call-form")
+  const textInput = document.getElementById("call-text")
 
   let ws = null
+  let pending = [] // frames to send as soon as the socket is open
   let ctx = null
   let stream = null
   let worklet = null
@@ -134,20 +137,39 @@ export function mountCall() {
     nextPlayTime = 0
   }
 
+  // The context a reply plays through is not the capture's: a message typed
+  // with the microphone off is answered in speech too, so it is made again
+  // where stopping the capture took it away (XPORT-17). A context the browser
+  // will not run yet is resumed, which the page's own click or keystroke allows.
+  const ensureContext = () => {
+    if (ctx && ctx.state !== "closed") return ctx
+
+    try {
+      ctx = new AudioContext({sampleRate: SAMPLE_RATE})
+    } catch (_error) {
+      ctx = new AudioContext()
+    }
+
+    return ctx
+  }
+
   // Audio out (XPORT-3, XPORT-10): a frame is scheduled where the one before it
   // ended, so frames the server wrote a frame interval apart land back to back,
   // and the schedule falls back on the clock only when they have fallen behind
   // it — a gap between two frames is then what a server writing them too slowly
   // sounds like (XPORT-9).
   const play = (buffer) => {
+    const context = ensureContext()
+    if (context.state !== "running") context.resume().catch(() => {})
+
     const pcm = new Int16Array(buffer)
-    const audio = ctx.createBuffer(1, pcm.length, SAMPLE_RATE)
+    const audio = context.createBuffer(1, pcm.length, SAMPLE_RATE)
     const channel = audio.getChannelData(0)
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 32768
 
-    const source = ctx.createBufferSource()
+    const source = context.createBufferSource()
     source.buffer = audio
-    source.connect(ctx.destination)
+    source.connect(context.destination)
     source.onended = () => {
       sources = sources.filter((s) => s !== source)
       // Every frame has played: the thread is over, and the next run of them —
@@ -155,7 +177,7 @@ export function mountCall() {
       if (sources.length === 0) nextPlayTime = 0
     }
 
-    const now = ctx.currentTime
+    const now = context.currentTime
     if (nextPlayTime < now) nextPlayTime = now
     source.start(nextPlayTime)
     nextPlayTime += audio.duration
@@ -177,9 +199,6 @@ export function mountCall() {
 
     switch (message.type) {
       case "started":
-        logLines = []
-        if (logEl) logEl.textContent = ""
-        clearTurns()
         // The session this call is in, which is the one the page already showed
         // or the one the call began: the address is put in step with it, so a
         // reload comes back to this conversation rather than to the list
@@ -218,9 +237,71 @@ export function mountCall() {
       case "error":
         notice(`error: ${message.error}`)
         break
+      case "call_end":
+        notice(`the call ended (${message.reason})`)
+        break
       default:
         break
     }
+  }
+
+  // XPORT-17: the call is the socket's and the microphone is a switch on it, so
+  // a message typed with the microphone off opens the same call, and stopping
+  // the capture does not end it. A new socket is a new call, and the pane starts
+  // empty with it — what the session said earlier is the page's own (SESS-12).
+  const connect = () => {
+    if (ws && ws.readyState <= WebSocket.OPEN) return
+
+    clearTurns()
+    logLines = []
+    if (logEl) logEl.textContent = ""
+
+    const protocol = location.protocol === "https:" ? "wss:" : "ws:"
+    ws = new WebSocket(`${protocol}//${location.host}/call`)
+    ws.binaryType = "arraybuffer"
+
+    // The session this call continues, from the page it was opened on: the one
+    // the page shows, or none — and the server answers with the session the call
+    // is in (SESS-10, SESS-11, XPORT-4).
+    ws.onopen = () => {
+      ws.send(JSON.stringify({type: "start", session_id: root.dataset.session || null}))
+      for (const message of pending.splice(0)) ws.send(message)
+    }
+    ws.onmessage = onMessage
+
+    // XPORT-18: a call that ends of itself closes its socket. A capture still
+    // running then has nothing to send to, so it is taken down with it rather
+    // than left looking live.
+    ws.onclose = () => {
+      ws = null
+      pending = []
+      stopPlayback()
+      setState("idle")
+      if (!running) return notice("(socket closed)")
+      notice("the call ended, so the microphone is off — press the button to start again")
+      stop().catch(() => {})
+    }
+  }
+
+  // A frame for the call: sent at once when the socket is open, held until it
+  // is while the page is still dialling.
+  const send = (message) => {
+    connect()
+    const frame = JSON.stringify(message)
+    if (ws.readyState === WebSocket.OPEN) ws.send(frame)
+    else pending.push(frame)
+  }
+
+  // XPORT-16: what the user typed is the turn's transcript, so the page shows it
+  // in the conversation as it shows speech, and the call answers it whether or
+  // not the microphone is on (TURN-19).
+  const sendText = (text) => {
+    // The socket first: a new one is a new call and an empty pane, so the
+    // message is shown after it rather than wiped with the call before it.
+    connect()
+    showTurn("you", text)
+    closeTurn()
+    send({type: "text", text})
   }
 
   // What the browser reports about the APIs capture needs. A phone has no
@@ -254,11 +335,7 @@ export function mountCall() {
     // microphone to 16 kHz (XPORT-7) and the playback buffers are already at
     // the context's rate. A browser that refuses the option falls back to the
     // device's rate, and the worklet low-passes on the way down.
-    try {
-      ctx = new AudioContext({sampleRate: SAMPLE_RATE})
-    } catch (_error) {
-      ctx = new AudioContext()
-    }
+    ctx = ensureContext()
 
     // XPORT-12: a context can stay suspended where the page is embedded — a
     // frame in an installed app on a phone — while `getUserMedia` and the worklet
@@ -325,9 +402,7 @@ export function mountCall() {
     mute.gain.value = 0
     worklet.connect(mute).connect(ctx.destination)
 
-    const protocol = location.protocol === "https:" ? "wss:" : "ws:"
-    ws = new WebSocket(`${protocol}//${location.host}/call`)
-    ws.binaryType = "arraybuffer"
+    connect()
 
     worklet.port.onmessage = (event) => {
       frames++
@@ -339,16 +414,6 @@ export function mountCall() {
       const rms = Math.sqrt(sum / pcm.length)
       levelEl.style.width = `${Math.min(100, Math.round(rms * 400))}%`
       if (ws && ws.readyState === WebSocket.OPEN) ws.send(event.data)
-    }
-
-    // The session this call continues, from the page it was opened on: the one
-    // the page shows, or none — and the server answers with the session the call
-    // is in (SESS-10, SESS-11, XPORT-4).
-    ws.onopen = () => ws.send(JSON.stringify({type: "start", session_id: root.dataset.session || null}))
-    ws.onmessage = onMessage
-    ws.onclose = () => {
-      notice("(socket closed)")
-      setState("idle")
     }
 
     source.connect(worklet)
@@ -382,12 +447,8 @@ export function mountCall() {
     clearInterval(frameWatch)
     frameWatch = null
     frames = 0
-    if (ws) {
-      ws.send(JSON.stringify({type: "stop"}))
-      ws.close()
-      ws = null
-    }
-    stopPlayback()
+    // XPORT-17: the call is the socket's, so this stops the capture and nothing
+    // else; a message typed after it is still the same conversation.
     if (worklet) worklet.port.onmessage = null
     if (ctx) ctx.onstatechange = null
     if (mute) mute.disconnect()
@@ -410,5 +471,15 @@ export function mountCall() {
       notice(`error: ${error.message}`)
       await stop()
     }
+  })
+
+  // The text box is the page's other way into the call (SESS-17): Enter sends,
+  // and a message typed with the microphone off is what opens the call.
+  textForm?.addEventListener("submit", (event) => {
+    event.preventDefault()
+    const text = (textInput?.value || "").trim()
+    if (!text) return
+    sendText(text)
+    if (textInput) textInput.value = ""
   })
 }

@@ -1,11 +1,42 @@
 defmodule VoiceAssistantWeb.CallSocketTest do
   use VoiceAssistantWeb.ConnCase
 
-  alias VoiceAssistant.{Call, Session}
+  alias VoiceAssistant.{Call, FakeLLM, FakeSTT, FakeTTS, Session}
   alias VoiceAssistantWeb.{CallSocket, Endpoint}
 
   defp start_message(id, session_id \\ nil) do
     Jason.encode!(%{type: "start", call_id: id, session_id: session_id})
+  end
+
+  defp typed_message(text), do: Jason.encode!(%{type: "text", text: text})
+
+  # A call the tests own, with the fakes for its stages, registered under the id
+  # the socket is about to start: the socket finds it running and uses it, so
+  # what a frame does is this call's doing and no vendor is opened for it
+  # (HARNESS-5).
+  defp running_call(session) do
+    id = "socket-#{System.unique_integer([:positive])}"
+
+    {:ok, _pid} =
+      Call.start(id, self(),
+        session: session,
+        stt: FakeSTT.defaults(),
+        llm: FakeLLM.defaults(),
+        tts: FakeTTS.defaults()
+      )
+
+    on_exit(fn -> Call.close(id) end)
+    id
+  end
+
+  # A cast is answered after it returns, so a test waits for what the call wrote
+  # rather than for the cast itself.
+  defp wait_until(fun, tries \\ 100) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(10) && wait_until(fun, tries - 1)
+    end
   end
 
   # The socket is mounted with `Phoenix.Endpoint.socket/3`, so the transport
@@ -175,6 +206,86 @@ defmodule VoiceAssistantWeb.CallSocketTest do
              "type" => "levels",
              "samples" => [%{"at" => 100, "level" => 0.194, "frames" => 5}]
            } = Jason.decode!(reply)
+  end
+
+  # XPORT-16: a `text` frame is the call's turn — the session's transcript has
+  # it as a typed final, with no speech behind it — and the socket stays open
+  # for the next frame.
+  test "a typed message is the call's turn (XPORT-16)" do
+    session = Session.begin()
+    id = running_call(session)
+    {:ok, state} = CallSocket.init(%{})
+
+    assert {:push, {:text, started}, state} =
+             CallSocket.handle_in({start_message(id), [opcode: :text]}, state)
+
+    assert %{"type" => "started", "call_id" => ^id} = Jason.decode!(started)
+
+    assert {:ok, ^state} =
+             CallSocket.handle_in({typed_message("typed, not spoken"), [opcode: :text]}, state)
+
+    assert wait_until(fn -> Enum.any?(Session.read(session), &(&1["kind"] == "final")) end)
+
+    line = Enum.find(Session.read(session), &(&1["kind"] == "final"))
+    assert line["transcript"] == "typed, not spoken"
+    assert line["input"] == "typed"
+  end
+
+  # XPORT-16, XPORT-8: a frame with nothing to say, and one sent before a call
+  # has started, is refused with a message the page can show — the socket stays
+  # open either way, so the page can try again.
+  test "a text frame with nothing to say, and one before a call, are refused (XPORT-16)" do
+    {:ok, state} = CallSocket.init(%{})
+
+    # No call is running, so there is no turn to put a message in.
+    assert {:push, {:text, reply}, ^state} =
+             CallSocket.handle_in({typed_message("hello"), [opcode: :text]}, state)
+
+    assert %{"type" => "error", "error" => "no_call"} = Jason.decode!(reply)
+
+    # A frame with no text at all is not a message.
+    assert {:push, {:text, reply}, ^state} =
+             CallSocket.handle_in({Jason.encode!(%{type: "text"}), [opcode: :text]}, state)
+
+    assert %{"type" => "error", "error" => "bad_message"} = Jason.decode!(reply)
+
+    # Nor is one that is only spaces, and the call is not given it.
+    session = Session.begin()
+    id = running_call(session)
+
+    assert {:push, {:text, _started}, state} =
+             CallSocket.handle_in({start_message(id), [opcode: :text]}, state)
+
+    assert {:push, {:text, reply}, state} =
+             CallSocket.handle_in({typed_message("   "), [opcode: :text]}, state)
+
+    assert %{"type" => "error", "error" => "bad_message"} = Jason.decode!(reply)
+    refute Enum.any?(Session.read(session), &(&1["kind"] == "final"))
+
+    # The socket is still a socket: the next frame is a turn like any other.
+    assert {:ok, ^state} =
+             CallSocket.handle_in({typed_message("now this one"), [opcode: :text]}, state)
+
+    assert wait_until(fn -> Enum.any?(Session.read(session), &(&1["kind"] == "final")) end)
+  end
+
+  # XPORT-18: a call that ends of itself takes its socket with it, after the page
+  # has been told why — so no page is left holding a socket whose call is gone.
+  test "a call that ends of itself closes its socket (XPORT-18)" do
+    id = running_call(Session.begin())
+    {:ok, state} = CallSocket.init(%{})
+
+    assert {:push, {:text, _started}, state} =
+             CallSocket.handle_in({start_message(id), [opcode: :text]}, state)
+
+    assert {:push, {:text, reply}, state} =
+             CallSocket.handle_info({:voice, {:call_end, :idle_timeout}}, state)
+
+    assert %{"type" => "call_end", "reason" => "idle_timeout"} = Jason.decode!(reply)
+
+    # The call is gone, so nothing here closes it again, and the socket stops.
+    assert state.call == nil
+    assert {:stop, :normal, _state} = CallSocket.handle_info(:close_after_call_end, state)
   end
 
   test "a message that is not JSON is refused (XPORT-8)" do

@@ -52,12 +52,17 @@ crashes is dead, and says so in its transcript.
   session.
 - **SESS-13** The main page lists the sessions, newest first by last use, and a
   session is continued from the list.
-- **SESS-14** A session is named by the first transcript the user spoke in it,
-  cut to one line, and the list says when each session was last used.
+- **SESS-14** A session is named by the first transcript in it that the user
+  said — spoken or typed — cut to one line, and the list says when each session
+  was last used.
 - **SESS-15** The main page starts a new session, and a call started after that
   is the new session's first.
 - **SESS-16** A session's page is a route of its own, named by the session's id,
   and is the call page for that session (SESS-12).
+
+- **SESS-17** The call page carries a text box beside the microphone: a message
+  sent from it starts a call when none is running and is otherwise a turn of
+  the call already running (`specs/transport.md`, XPORT-16, XPORT-17).
 
 ## Terms
 
@@ -91,11 +96,13 @@ nothing older to read and nothing to migrate.
   SESS-14)
 - `lib/voice_assistant_web/controllers/page_controller.ex` — the main page and a
   session's page (SESS-12, SESS-15, SESS-16)
+- `lib/voice_assistant_web/components/call_components.ex` — the call panel and
+  the text box beside its microphone (SESS-17)
 
 ## Tests
 
 - `test/voice_assistant/session_test.exs` (SESS-7, SESS-9, SESS-13, SESS-14, SESS-16) — a session is a directory under the data directory with a transcript; it is named by the first thing said in it; the sessions are listed newest use first; and an id that is not one is not a session.
 - `test/voice_assistant/call_test.exs` (SESS-1, SESS-2, SESS-3, SESS-5, SESS-6, SESS-8, SESS-9, SESS-10, SESS-11) — a call is started under the call supervisor and registered by its id; its child spec is temporary; it writes its events to its session's transcript and its end with the reason; it takes the utterance trees it started down with it; it begins a session when it is started for none; and a call for a session is asked with what that session said before it.
 - `test/voice_assistant_web/call_socket_test.exs` (SESS-8, SESS-10, SESS-11) — a `start` continues the session it names, begins one when it names none, and is refused when the session it names is not there.
-- `test/voice_assistant_web/controllers/page_controller_test.exs` (SESS-12, SESS-13, SESS-15, SESS-16) — the main page shows the session last used and lists the sessions, starts a new one, and a session's page is that session's with what it said.
+- `test/voice_assistant_web/controllers/page_controller_test.exs` (SESS-12, SESS-13, SESS-15, SESS-16, SESS-17) — the main page shows the session last used and lists the sessions, starts a new one, and a session's page is that session's with what it said; and both pages carry the text box a message is typed in.
 - No test: SESS-4 — a concurrent-call cap is per user, and there is one user on one server until keys and users arrive (phase 7, `specs/auth.md`).

@@ -20,6 +20,24 @@ defmodule VoiceAssistantWeb.PageControllerTest do
     id
   end
 
+  # SESS-17: both call pages carry the text box a message is typed in, beside
+  # the microphone, so a message can be typed with the microphone off.
+  test "the call panel carries the text box beside the microphone (SESS-17)", %{conn: conn} do
+    session = Session.begin()
+
+    pages = [
+      html_response(get(conn, ~p"/"), 200),
+      html_response(get(conn, ~p"/sessions/#{session}"), 200)
+    ]
+
+    for html <- pages do
+      assert html =~ ~s(id="call-form")
+      assert html =~ ~s(id="call-text")
+      assert html =~ ~s(id="call-send")
+      assert html =~ "Enable microphone"
+    end
+  end
+
   test "GET / shows the call panel and the log pane (LOG-5, LOG-7)", %{conn: conn} do
     html = html_response(get(conn, ~p"/"), 200)
 

@@ -41,6 +41,9 @@ calls and each line says which one it belongs to.
   its last-used time, and no index of sessions is kept beside them
   (`specs/session.md`, SESS-14).
 
+- **CONV-11** A message the user typed is written as a final carrying that text,
+  with `input` as `typed`; a final with no `input` is one that was spoken.
+
 ## Configuration
 
 - `:data_dir` — default `~/.local/share/voice_assistant`, holding a directory
@@ -53,7 +56,10 @@ The NDJSON shape is new, and it is one file per session rather than one per
 call: no code wrote the per-call shape, so there is nothing older to read and
 nothing to migrate. Any change to an event's fields is backward compatible only
 if the reader tolerates an absent field — otherwise it needs a read-time
-fallback, and the change says which it is here.
+fallback, and the change says which it is here. A typed message's final line
+carries `input` (CONV-11) and a final written before it does not: a line
+without the field is a spoken turn, so the shape is backward compatible and
+needs no migration.
 
 ## Out of scope
 
@@ -68,13 +74,14 @@ fallback, and the change says which it is here.
 - `lib/voice_assistant/session.ex` — the transcript's file, and reading it back
   as a context (CONV-1, CONV-3, CONV-7, CONV-10)
 - `lib/voice_assistant/call.ex` — the events a call writes (CONV-2, CONV-8,
-  CONV-9)
+  CONV-9, CONV-11)
 - `lib/voice_assistant/pipeline.ex` — the context built from a transcript and
   trimmed to `:context_limit_turns` (CONV-4, CONV-5)
 
 ## Tests
 
 - `test/voice_assistant/session_test.exs` (CONV-1, CONV-2, CONV-3, CONV-8, CONV-9, CONV-10) — a session's transcript is a file of NDJSON lines, appended as their events happen; a line carries both times, its call and its kind; a line that was not finished is skipped; and the sessions are listed from the transcripts with nothing indexed beside them.
-- `test/voice_assistant/call_test.exs` (CONV-2, CONV-3, CONV-8, CONV-9) — a call's events are written to its session's transcript as they happen, one to a line, and nothing rewrites what is there.
+- `test/voice_assistant/call_test.exs` (CONV-2, CONV-3, CONV-8, CONV-9,
+  CONV-11) — a call's events are written to its session's transcript as they happen, one to a line, and nothing rewrites what is there; and a message the user typed is a final that says it was typed.
 - `test/voice_assistant/pipeline_test.exs` (CONV-4, CONV-5, CONV-7) — the context is a session's turns and never a partial; a tool round with no result is left out; the request carries the session's turns and this one; and what falls out of the window is the system message's digest.
 - `test/voice_assistant/call_test.exs` (CONV-4, CONV-7) — each turn's request carries the prompt, what the session has said and this turn, and a call is asked with what its session said before it.

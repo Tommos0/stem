@@ -3,8 +3,10 @@ defmodule VoiceAssistantWeb.CallSocket do
   The audio socket (XPORT-1 to XPORT-4).
 
   Binary frames are audio in and audio out; text frames are the JSON control
-  channel. A call starts with a `start` message and ends when the socket closes
-  or the client sends `stop`, so the socket owns nothing that outlives it.
+  channel, a message the user typed among them (XPORT-16). A call starts with a
+  `start` message and ends when the socket closes, when the client sends `stop`
+  or when the call ends of itself — and then the socket closes with it
+  (XPORT-18), so a page is never left holding one whose call has gone.
   """
 
   @behaviour Phoenix.Socket.Transport
@@ -31,6 +33,7 @@ defmodule VoiceAssistantWeb.CallSocket do
   def handle_in({payload, [opcode: :text]}, state) do
     case Jason.decode(payload) do
       {:ok, %{"type" => "start"} = message} -> start_call(state, message)
+      {:ok, %{"type" => "text", "text" => text}} when is_binary(text) -> typed(state, text)
       {:ok, %{"type" => "stop"}} -> stop_call(state)
       _ -> {:push, Events.error("bad_message"), state}
     end
@@ -47,7 +50,18 @@ defmodule VoiceAssistantWeb.CallSocket do
 
   @impl Phoenix.Socket.Transport
   def handle_info({:voice, {:audio, frame}}, state), do: {:push, {:binary, frame}, state}
+
+  # XPORT-18: a call that ends of itself takes its socket with it, once the page
+  # has been told why. The call is already gone, so nothing here closes it
+  # again, and the page starts a new one — in the same session — when it has
+  # something more to say.
+  def handle_info({:voice, {:call_end, reason}}, state) do
+    send(self(), :close_after_call_end)
+    {:push, Events.text(Events.encode({:call_end, reason})), %{state | call: nil}}
+  end
+
   def handle_info({:voice, event}, state), do: {:push, Events.text(Events.encode(event)), state}
+  def handle_info(:close_after_call_end, state), do: {:stop, :normal, state}
 
   @impl Phoenix.Socket.Transport
   def terminate(_reason, state) do
@@ -80,6 +94,23 @@ defmodule VoiceAssistantWeb.CallSocket do
   # a session that is not there says which id it was (SESS-8).
   defp reason_text({:no_session, id}), do: "no such session: #{inspect(id)}"
   defp reason_text(reason), do: inspect(reason)
+
+  # XPORT-16: what the user typed is the turn's transcript, so a call that is
+  # not running has nowhere to put it and the page is told rather than the frame
+  # dropped — and a frame with nothing to say is refused the same way, without
+  # closing the socket (XPORT-8).
+  defp typed(%{call: nil} = state, _text), do: {:push, Events.error("no_call"), state}
+
+  defp typed(state, text) do
+    case String.trim(text) do
+      "" ->
+        {:push, Events.error("bad_message"), state}
+
+      text ->
+        Call.text(state.call, text)
+        {:ok, state}
+    end
+  end
 
   defp stop_call(%{call: nil} = state), do: {:ok, state}
 

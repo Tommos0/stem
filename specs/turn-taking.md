@@ -90,6 +90,15 @@ middle of a sentence: a clause break is not the end of a turn.
   estimate it ran with, the number of inbound frames it counted as the
   assistant's own audio and the loudest of them (LOG-1).
 
+- **TURN-19** A message the user typed is a turn: the call enters `thinking`
+  and the reply is started on that text, with no speech detected and nothing
+  transcribed.
+- **TURN-20** A typed message cancels what is in flight as a barge-in does
+  (TURN-4): a reply being spoken stops at once, and an utterance being
+  collected is stopped rather than transcribed.
+- **TURN-21** A typed message re-arms the call's idle timeout, so a call the
+  user is typing in does not end for want of speech (TURN-9).
+
 ## Terms
 
 - **Barge-in** — the user starting to speak while the assistant is speaking or
@@ -158,6 +167,8 @@ middle of a sentence: a clause break is not the end of a turn.
   opens the page and enables the microphone.
 - More than one speaker, and telling speakers apart.
 - Backchannels ("mm-hm") the assistant emits while the user talks.
+- A typed message answered without voice: a typed turn's reply is spoken as any
+  reply is.
 
 ## Stored data
 
@@ -171,4 +182,11 @@ no migration.
 - `test/voice_assistant/echo_test.exs` (TURN-15) — the estimate from the echo reference: with nothing counted yet it is the worst a room can do, a burst of echo lowers it to what was measured, and a loud frame over the playout does not raise it.
 - `test/voice_assistant/vad_test.exs` (TURN-3, TURN-10) — onset only after the confirmation window, a run shorter than it that never starts speech, the silence window that ends an utterance, and the pause inside it that must not.
 - No test: TURN-6, TURN-7 — what an interrupted reply leaves behind is a question about the transcript, which arrives in phase 7 (`specs/conversation.md`, CONV-3); there is nothing yet to leave a mark in.
+- `test/voice_assistant/call_test.exs` (TURN-19, TURN-20) — a typed message is a
+  turn with no speech behind it: the model is asked with the text, a reply being
+  spoken stops at once, and an utterance being collected leaves no transcript
+  and no stage still running.
+- No test: TURN-21 — the idle timeout is configuration the whole build shares
+  and minutes of wall-clock time, so a test would have to change it for every
+  test running beside it, which is why TURN-9 has none either.
 - No test: TURN-9 — the idle timeout is implemented (`lib/voice_assistant/call.ex`) but a test waits out a real timeout or reaches into a timer, so it gets its short configured value with the rest of the harness (phase 6, `specs/harness.md`).

@@ -1165,6 +1165,75 @@ defmodule VoiceAssistant.CallTest do
     assert List.last(second) == %{role: "user", content: "second turn"}
   end
 
+  ## a message that is typed (specs/turn-taking.md, TURN)
+
+  # TURN-19, CONV-11: a message the user typed is a turn of its own — the model
+  # is asked with the text itself, with no speech detected and nothing
+  # transcribed — and the line it leaves says it was typed rather than spoken.
+  test "a typed message is a turn whose transcript is what was typed (TURN-19, CONV-11)" do
+    session = Session.begin()
+    {id, _pid} = start_call(session: session, llm: [notify: self()])
+
+    Call.text(id, "typed, not spoken")
+
+    assert_receive {:fake_llm, {:request, messages, _task}}, 2_000
+    assert %{role: "user", content: "typed, not spoken"} = List.last(messages)
+
+    # It is answered in speech as any turn is.
+    assert_receive {:voice, {:audio, _frame}}, 2_000
+
+    # The turn's line carries the text, and says it was typed (CONV-11).
+    line = Enum.find(Session.read(session), &(&1["kind"] == "final"))
+    assert line["transcript"] == "typed, not spoken"
+    assert line["input"] == "typed"
+
+    # Nothing was transcribed: no speech-to-text stage was opened for it.
+    refute_receive {:voice, {:partial, _}}, 100
+  end
+
+  # TURN-20: a reply being spoken stops when a message is typed over it, and the
+  # call answers the typed turn instead of finishing the first.
+  test "a typed message stops a reply that is being spoken (TURN-20)" do
+    # A clause long enough that the reply is still being spoken when the next
+    # message arrives.
+    {id, _pid} = start_call(tts: [audio: TestAudio.tone(1000)])
+
+    Call.text(id, "first turn")
+    assert_receive {:voice, {:state, :speaking}}, 2_000
+    assert_receive {:voice, {:audio, _frame}}, 1_000
+
+    Call.text(id, "second turn")
+
+    # The page is told to stop its playout, naming what stopped it (XPORT-10),
+    # and the call is thinking about the typed turn rather than the first.
+    assert_receive {:voice, {:interrupted, %{reason: :typed}}}, 1_000
+    assert_receive {:voice, {:state, :thinking}}, 1_000
+  end
+
+  # TURN-20: an utterance being collected is stopped by a typed message rather
+  # than transcribed, and the call answers the message.
+  test "a typed message stops an utterance being collected (TURN-20)" do
+    parent = self()
+
+    # A provider that never answers, so a final could only come from the stage
+    # this message closed.
+    reply = fn _, _ ->
+      send(parent, {:transcribing, self()})
+      receive do: (:never -> {:ok, "too late"})
+    end
+
+    {id, _pid} = start_stt_call(reply: reply)
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    assert_receive {:voice, {:state, :listening}}, 500
+
+    Call.text(id, "typed instead")
+
+    refute_receive {:voice, {:final, _}}, 300
+    assert_receive {:voice, {:state, :thinking}}, 1_000
+    assert_receive {:voice, {:audio, _frame}}, 1_000
+  end
+
   ## the call's record (specs/recording.md, REC)
 
   # REC-1, REC-2, REC-4, REC-5, REC-13: a call that belongs to a session leaves

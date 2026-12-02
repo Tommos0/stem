@@ -1,8 +1,9 @@
 defmodule VoiceAssistantWeb.CallComponents do
   @moduledoc """
   The call panel the main page and a session's page both show (SESS-12,
-  SESS-16): the microphone that starts a call, what the session has said so far,
-  this call's own conversation, and the call's log.
+  SESS-16): the microphone that starts a call, the text box a message is typed
+  in (SESS-17), what the session has said so far, this call's own conversation,
+  and the call's log.
 
   One panel rather than two, because the two pages differ in which session they
   show and not in what a call is — the main page shows the session last used,
@@ -35,7 +36,7 @@ defmodule VoiceAssistantWeb.CallComponents do
           Continuing this session. What it has already said is below; what is said
           now is kept with it ({Session.data_dir()}).
         <% else %>
-          No session yet. Say something and one begins, kept under {Session.data_dir()}.
+          No session yet. Say something — or type it — and one begins, kept under {Session.data_dir()}.
         <% end %>
       </p>
 
@@ -58,6 +59,18 @@ defmodule VoiceAssistantWeb.CallComponents do
         class="mt-6 min-h-16 whitespace-pre-wrap text-sm leading-6 text-base-content/80"
       >
       </p>
+
+      <form id="call-form" class="mt-4 flex flex-wrap items-center gap-2">
+        <label class="sr-only" for="call-text">Type a message</label>
+        <input
+          id="call-text"
+          type="text"
+          class="input input-bordered flex-1"
+          placeholder="Type a message instead of speaking"
+          autocomplete="off"
+        />
+        <button id="call-send" type="submit" class="btn btn-primary">Send</button>
+      </form>
 
       <pre
         id="call-log"

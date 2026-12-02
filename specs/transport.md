@@ -29,8 +29,9 @@ with a gap every few frames is heard as a crackle rather than as a loss.
 - **XPORT-3** Outbound audio is binary frames in the same format.
 - **XPORT-4** Control messages are JSON text frames: a `start` naming the
   session it continues, or none to begin one, the call and, on a lab page, the
-  vendor and model chosen for each stage it runs (`specs/lab.md`, LAB-7); and
-  outbound, a `started` naming the call and the session it belongs to, state,
+  vendor and model chosen for each stage it runs (`specs/lab.md`, LAB-7); a
+  `text` carrying a message the user typed (XPORT-16); and outbound, a
+  `started` naming the call and the session it belongs to, state,
   partial transcript, final transcript, reply text, tool event, error and a call
   log line (`specs/call-log.md`, LOG-2).
 - **XPORT-5** A frame addressed to a call other than the socket's own is refused
@@ -71,6 +72,17 @@ with a gap every few frames is heard as a crackle rather than as a loss.
   rather than left stopped — an interruption on a phone turns the capture off
   without a word otherwise. A context that will not come back is said to be one.
 
+- **XPORT-16** A `text` control frame carries a message the user typed in its
+  `text`, and the call takes it as a turn (`specs/turn-taking.md`, TURN-19); a
+  frame with no text in it, and one sent before a call has started, is refused
+  with a message and the socket stays open (XPORT-8).
+- **XPORT-17** A call lives as long as its socket and not its capture:
+  switching the microphone off stops the capture and leaves the call running,
+  so a message typed after it is a turn of the same conversation.
+- **XPORT-18** A call that ends of itself — its idle timeout
+  (`specs/turn-taking.md`, TURN-9) — closes the socket it was started on, after
+  the page has been told why it ended.
+
 ## Configuration
 
 - `:stt_sample_rate` — 16000 (XPORT-2)
@@ -100,7 +112,11 @@ REC-4, REC-5). Nothing the transport itself holds outlives the call.
 
 - `lib/voice_assistant/utterance.ex` — the frames written at the rate they play,
   and the lead a run of them begins with (XPORT-9)
-- `assets/js/voice.js`, `assets/js/lab.js` — the page's playout (XPORT-10)
+- `lib/voice_assistant_web/call_socket.ex` — the control channel in, a typed
+  message among it (XPORT-16), and the socket a call's own end closes
+  (XPORT-18)
+- `assets/js/voice.js`, `assets/js/lab.js` — the page's playout (XPORT-10), and
+  the call the microphone is a switch on (XPORT-17)
 
 ## Tests
 
@@ -115,4 +131,11 @@ REC-4, REC-5). Nothing the transport itself holds outlives the call.
 - No test: XPORT-13 — the frames a worklet posts, the context's state and the track's `muted` are all the browser's, and a test of them needs a browser (XPORT-7).
 - No test: XPORT-14 — whether frames keep coming, and the state a context will resume into, are the browser's (XPORT-7).
 - No test: XPORT-15 — the states a browser's audio context passes through are the browser's, and a test of them needs a browser (XPORT-7).
+- `test/voice_assistant_web/call_socket_test.exs` (XPORT-16, XPORT-18) — a
+  typed message is the call's turn and its reply comes back to the page, a
+  frame with no text in it and one sent before a call started are refused
+  without closing the socket, and a call that ends of itself closes its socket.
+- No test: XPORT-17 — what the page does with the microphone, and that its
+  socket outlives it, is the browser's, and testing it needs a browser
+  (XPORT-7).
 - No test: XPORT-7 — echo cancellation, noise suppression and resampling are the browser's and testing them needs a browser; the server sees only their output (XPORT-2).
