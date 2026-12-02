@@ -294,6 +294,49 @@ defmodule VoiceAssistant.CallTest do
     assert Call.state(id) == :listening
   end
 
+  # PIPE-2: an utterance is a supervised child of the call and the reply's
+  # stages are children of it, so cancelling one is a shutdown of a subtree and
+  # not a flag a stage has to poll. What the barge-in takes is every process the
+  # turn is made of: the utterance the call started (PIPE-1), and the model's
+  # and synthesis's streams under it — which is why what they were reading stops
+  # with them (PIPE-6).
+  test "a barge-in shuts the utterance's subtree down (PIPE-2)" do
+    {id, pid} =
+      start_call(
+        # The model never ends, so nothing but the shutdown can take its stream.
+        llm: [deltas: ["One. Two."], never: true],
+        tts: [audio: TestAudio.tone(400), parts: 4]
+      )
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+    assert_receive {:voice, {:state, :speaking}}, 2_000
+    assert_receive {:voice, {:audio, _}}, 500
+
+    utterance = :sys.get_state(pid).utterance_pid
+    assert is_pid(utterance)
+
+    %{llm: llm, tts: tts} = :sys.get_state(utterance)
+    assert is_pid(llm)
+    assert is_pid(tts)
+
+    refs =
+      Map.new(%{utterance: utterance, llm: llm, tts: tts}, fn {name, child} ->
+        {name, {child, Process.monitor(child)}}
+      end)
+
+    # Over the reply's own audio, which is the level a barge-in has to clear
+    # (TURN-16, TURN-17).
+    TestAudio.feed(id, TestAudio.barge_in(60))
+    assert_receive {:voice, {:interrupted, %{reason: :barge_in}}}, 500
+
+    for {name, {child, ref}} <- refs do
+      assert_receive {:DOWN, ^ref, :process, ^child, _reason},
+                     500,
+                     "the #{name} outlived the barge-in"
+    end
+  end
+
   # TURN-8, TURN-14, TURN-16, TURN-18: a page whose speakers put the reply back
   # into the microphone plays the call its own audio. It is counted as the
   # assistant's own — no onset, no second utterance and no barge-in on the reply

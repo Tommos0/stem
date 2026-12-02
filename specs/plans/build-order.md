@@ -102,6 +102,13 @@ overrunning the model's.
 Done when: talking over the assistant stops it inside 150 ms, every time, and
 the transcript says what was and was not spoken.
 
+Landed: cancellation is a shutdown of the utterance's subtree, and the test says
+so (`PIPE-2`, `test/voice_assistant/call_test.exs`) — the utterance, the model's
+and synthesis's streams under it and the vendor request in flight all end with
+the barge-in. Still open here: what an interrupted reply leaves behind waits for
+the transcript (`TURN-6`, `TURN-7`, phase 7), and `LAT-2` is what the harness of
+phase 6 measures.
+
 ## 6. The latency harness as a gate
 
 - Fake providers with configured delays (`HARNESS-2`, `HARNESS-3`), carrying the
