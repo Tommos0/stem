@@ -32,10 +32,13 @@ export function mountCall() {
   let sources = []
   let nextPlayTime = 0
   let running = false
-  // XPORT-13: how many frames the worklet has posted this capture, and the
-  // timer that asks whether any came at all.
+  // XPORT-13, XPORT-14: the frames are the capture's only sign of life, so the
+  // page keeps their count, when the last one came, and whether the run of
+  // silence it is in has been said.
   let frames = 0
-  let silenceTimer = null
+  let lastFrameAt = 0
+  let quietSaid = false
+  let frameWatch = null
 
   const setState = (state) => {
     stateEl.textContent = state
@@ -267,6 +270,21 @@ export function mountCall() {
     if (ctx.state !== "running")
       return cannotCapture(`the audio context is ${ctx.state}, so the capture would post nothing`)
 
+    // XPORT-15: a phone takes an audio context away — another app wants the
+    // audio session, the app goes to the background — and the capture stops
+    // without a word. Say what the context is doing and try to bring it back.
+    ctx.onstatechange = () => {
+      const state = ctx ? ctx.state : "gone"
+      if (!running) return
+      notice(`the audio context is ${state}`)
+      if (state === "running") return
+      const back = () => {
+        if (running && ctx && ctx.state !== "running")
+          notice(`the audio context is ${ctx.state}, so the capture is not running`)
+      }
+      ctx.resume().then(back).catch(back)
+    }
+
     if (!ctx.audioWorklet) return cannotCapture("this browser has no AudioWorklet")
 
     try {
@@ -313,7 +331,8 @@ export function mountCall() {
 
     worklet.port.onmessage = (event) => {
       frames++
-      if (frames === 1) clearTimeout(silenceTimer)
+      lastFrameAt = Date.now()
+      quietSaid = false
       const pcm = new Int16Array(event.data)
       let sum = 0
       for (let i = 0; i < pcm.length; i++) sum += (pcm[i] / 32768) ** 2
@@ -335,28 +354,33 @@ export function mountCall() {
     source.connect(worklet)
     running = true
 
-    // XPORT-13: a capture that runs but carries nothing — a muted track, a
-    // context that went to sleep — looks exactly like a working one: the button
-    // says Stop and no audio ever leaves. Say so rather than leave the level
-    // meter flat.
+    // XPORT-13, XPORT-14: a capture that runs but carries nothing — a muted
+    // track, a context that went to sleep — looks exactly like a working one:
+    // the button says Stop and no audio ever leaves. Watch for frames, and say
+    // once per run of silence which of the two it is rather than leave the
+    // level meter flat.
     frames = 0
-    clearTimeout(silenceTimer)
-    silenceTimer = setTimeout(() => {
-      if (frames > 0) return
+    lastFrameAt = Date.now()
+    quietSaid = false
+    clearInterval(frameWatch)
+    frameWatch = setInterval(() => {
+      if (!running || quietSaid) return
+      if (Date.now() - lastFrameAt < 1000) return
+      quietSaid = true
       const track = stream && stream.getAudioTracks()[0]
       notice(
-        `no audio frames a second into the capture — context ${ctx ? ctx.state : "gone"}, track ${
+        `no audio frames for a second — context ${ctx ? ctx.state : "gone"}, track ${
           track ? (track.muted ? "muted" : "live") : "gone"
         }; check the microphone for this site`,
       )
-    }, 1000)
+    }, 250)
     button.textContent = "Stop"
   }
 
   const stop = async () => {
     running = false
-    clearTimeout(silenceTimer)
-    silenceTimer = null
+    clearInterval(frameWatch)
+    frameWatch = null
     frames = 0
     if (ws) {
       ws.send(JSON.stringify({type: "stop"}))
@@ -365,6 +389,7 @@ export function mountCall() {
     }
     stopPlayback()
     if (worklet) worklet.port.onmessage = null
+    if (ctx) ctx.onstatechange = null
     if (mute) mute.disconnect()
     if (stream) for (const track of stream.getTracks()) track.stop()
     if (ctx) await ctx.close()

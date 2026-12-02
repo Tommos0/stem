@@ -62,6 +62,14 @@ with a gap every few frames is heard as a crackle rather than as a loss.
   started is said in the page's log, with the context's state and whether the
   captured track is muted, so a capture that runs but carries nothing is told
   apart from one that never ran.
+- **XPORT-14** The guard of XPORT-13 is not only the capture's first second:
+  frames that stop coming while the call is live are said in the page's log the
+  same way, once per run of silence, so a capture that runs for a moment and
+  then nothing is told apart from one that works.
+- **XPORT-15** Every change of the page's audio context state while a capture is
+  live is said in the page's log, and a context that leaves `running` is resumed
+  rather than left stopped — an interruption on a phone turns the capture off
+  without a word otherwise. A context that will not come back is said to be one.
 
 ## Configuration
 
@@ -105,4 +113,6 @@ REC-4, REC-5). Nothing the transport itself holds outlives the call.
 - No test: XPORT-11 — what the browser did with the constraint is the browser's (`specs/turn-taking.md`, TURN-14 for what the call does instead).
 - No test: XPORT-12 — resuming the page's audio context and the state it comes up in are the browser's, and testing them needs a browser (XPORT-7).
 - No test: XPORT-13 — the frames a worklet posts, the context's state and the track's `muted` are all the browser's, and a test of them needs a browser (XPORT-7).
+- No test: XPORT-14 — whether frames keep coming, and the state a context will resume into, are the browser's (XPORT-7).
+- No test: XPORT-15 — the states a browser's audio context passes through are the browser's, and a test of them needs a browser (XPORT-7).
 - No test: XPORT-7 — echo cancellation, noise suppression and resampling are the browser's and testing them needs a browser; the server sees only their output (XPORT-2).
