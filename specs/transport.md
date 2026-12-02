@@ -52,6 +52,16 @@ with a gap every few frames is heard as a crackle rather than as a loss.
 - **XPORT-11** The page reads the captured track's settings back once capture
   has started and says in its log whether the browser applied acoustic echo
   cancellation, with what to do about it when it did not.
+- **XPORT-12** The page resumes its audio context before it opens the
+  microphone, and a context that does not come up running is said in the page's
+  log as a capture that cannot start. A context can stay suspended where the
+  page is embedded — a frame in an installed app on a phone — while the
+  microphone and the worklet both succeed, and the capture then posts nothing at
+  all.
+- **XPORT-13** A capture whose worklet has posted no frames a second after it
+  started is said in the page's log, with the context's state and whether the
+  captured track is muted, so a capture that runs but carries nothing is told
+  apart from one that never ran.
 
 ## Configuration
 
@@ -93,4 +103,6 @@ REC-4, REC-5). Nothing the transport itself holds outlives the call.
 - No test: XPORT-5 — a binary frame carries no call id at all (XPORT-2), so a socket has only the call it started and there is no wire form yet for a frame addressed elsewhere; it is decided with the session work (XPORT-1, `specs/auth.md`).
 - No test: XPORT-6 — the page carrying the controls is a plain controller page, not a LiveView (`test/voice_assistant_web/controllers/page_controller_test.exs`), so there is nothing to keep silent yet.
 - No test: XPORT-11 — what the browser did with the constraint is the browser's (`specs/turn-taking.md`, TURN-14 for what the call does instead).
+- No test: XPORT-12 — resuming the page's audio context and the state it comes up in are the browser's, and testing them needs a browser (XPORT-7).
+- No test: XPORT-13 — the frames a worklet posts, the context's state and the track's `muted` are all the browser's, and a test of them needs a browser (XPORT-7).
 - No test: XPORT-7 — echo cancellation, noise suppression and resampling are the browser's and testing them needs a browser; the server sees only their output (XPORT-2).

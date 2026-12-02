@@ -32,6 +32,10 @@ export function mountCall() {
   let sources = []
   let nextPlayTime = 0
   let running = false
+  // XPORT-13: how many frames the worklet has posted this capture, and the
+  // timer that asks whether any came at all.
+  let frames = 0
+  let silenceTimer = null
 
   const setState = (state) => {
     stateEl.textContent = state
@@ -253,6 +257,16 @@ export function mountCall() {
       ctx = new AudioContext()
     }
 
+    // XPORT-12: a context can stay suspended where the page is embedded — a
+    // frame in an installed app on a phone — while `getUserMedia` and the worklet
+    // both succeed, and then nothing ever pulls the worklet: the capture posts no
+    // frames and the page looks like a call that hears nothing. Resume it while
+    // this click still counts as the gesture that asked for capture, and refuse
+    // to start on a context that will not run.
+    await ctx.resume().catch(() => {})
+    if (ctx.state !== "running")
+      return cannotCapture(`the audio context is ${ctx.state}, so the capture would post nothing`)
+
     if (!ctx.audioWorklet) return cannotCapture("this browser has no AudioWorklet")
 
     try {
@@ -298,6 +312,8 @@ export function mountCall() {
     ws.binaryType = "arraybuffer"
 
     worklet.port.onmessage = (event) => {
+      frames++
+      if (frames === 1) clearTimeout(silenceTimer)
       const pcm = new Int16Array(event.data)
       let sum = 0
       for (let i = 0; i < pcm.length; i++) sum += (pcm[i] / 32768) ** 2
@@ -318,11 +334,30 @@ export function mountCall() {
 
     source.connect(worklet)
     running = true
+
+    // XPORT-13: a capture that runs but carries nothing — a muted track, a
+    // context that went to sleep — looks exactly like a working one: the button
+    // says Stop and no audio ever leaves. Say so rather than leave the level
+    // meter flat.
+    frames = 0
+    clearTimeout(silenceTimer)
+    silenceTimer = setTimeout(() => {
+      if (frames > 0) return
+      const track = stream && stream.getAudioTracks()[0]
+      notice(
+        `no audio frames a second into the capture — context ${ctx ? ctx.state : "gone"}, track ${
+          track ? (track.muted ? "muted" : "live") : "gone"
+        }; check the microphone for this site`,
+      )
+    }, 1000)
     button.textContent = "Stop"
   }
 
   const stop = async () => {
     running = false
+    clearTimeout(silenceTimer)
+    silenceTimer = null
+    frames = 0
     if (ws) {
       ws.send(JSON.stringify({type: "stop"}))
       ws.close()
