@@ -2,13 +2,8 @@
 <div class="px-4 py-10 sm:px-6 sm:py-16 lg:px-8 xl:px-28">
   <div class="mx-auto max-w-2xl">
     <h1 class="text-2xl font-semibold tracking-tight">Stem</h1>
-    <p class="mt-2 text-sm leading-6 text-base-content/70">
-      Speak, and your words are transcribed while you speak, answered by the model,
-      and spoken back. The reply is cut into clauses, so its first audio starts
-      before the model has finished the sentence it is writing. It listens and
-      speaks through the local speech service, so the one key it needs in the
-      server's environment is <code>OPENROUTER_API_KEY</code>, for the model.
-    </p>
+
+    <CallComponents.call_panel session={@session} turns={@turns} call_log_lines={@call_log_lines} />
 
     <div id="sessions" class="mt-8">
       <div class="flex flex-wrap items-center justify-between gap-4">
@@ -24,7 +19,7 @@
 
       <%= if @sessions == [] do %>
         <p id="no-sessions" class="mt-3 text-sm leading-6 text-base-content/50">
-          Nothing yet — enable the microphone below and say something.
+          Nothing yet — the microphone above begins the call: say something, or type it.
         </p>
       <% else %>
         <ul id="session-list" class="mt-3 divide-y divide-base-300 text-sm">
@@ -39,8 +34,6 @@
         </ul>
       <% end %>
     </div>
-
-    <CallComponents.call_panel session={@session} turns={@turns} call_log_lines={@call_log_lines} />
 
     <div id="lab-pages" class="mt-8">
       <h2 class="text-lg font-semibold tracking-tight">The stage lab</h2>

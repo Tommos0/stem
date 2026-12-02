@@ -38,6 +38,32 @@ defmodule VoiceAssistantWeb.PageControllerTest do
     end
   end
 
+  # SESS-18, SESS-19: the main page opens with the call panel — the microphone,
+  # the text box and the transcript — and lists the sessions below it, with no
+  # introductory paragraph between the heading and the panel.
+  test "the main page opens with the call panel, the sessions below it (SESS-18, SESS-19)", %{
+    conn: conn
+  } do
+    html = html_response(get(conn, ~p"/"), 200)
+
+    {panel_at, _} = :binary.match(html, ~s(id="call"))
+    {sessions_at, _} = :binary.match(html, ~s(id="sessions"))
+    assert panel_at < sessions_at
+
+    # What the panel is made of is above the list too (SESS-18).
+    {mic_at, _} = :binary.match(html, ~s(id="call-mic"))
+    {text_at, _} = :binary.match(html, ~s(id="call-text"))
+    {transcript_at, _} = :binary.match(html, ~s(id="call-transcript"))
+    assert mic_at < sessions_at
+    assert text_at < sessions_at
+    assert transcript_at < sessions_at
+
+    # Between the heading and the panel there is nothing to read (SESS-19).
+    {heading_end, 5} = :binary.match(html, "</h1>")
+    assert heading_end < panel_at
+    refute binary_part(html, heading_end, panel_at - heading_end) =~ "<p"
+  end
+
   test "GET / shows the call panel and the log pane (LOG-5, LOG-7)", %{conn: conn} do
     html = html_response(get(conn, ~p"/"), 200)
 
