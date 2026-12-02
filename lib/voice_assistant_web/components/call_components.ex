@@ -31,6 +31,18 @@ defmodule VoiceAssistantWeb.CallComponents do
         <div id="call-level" class="h-full w-0 bg-primary transition-[width] duration-75"></div>
       </div>
 
+      <form id="call-form" class="mt-6 flex flex-wrap items-center gap-2">
+        <label class="sr-only" for="call-text">Type a message</label>
+        <input
+          id="call-text"
+          type="text"
+          class="input input-bordered flex-1"
+          placeholder="Type a message instead of speaking"
+          autocomplete="off"
+        />
+        <button id="call-send" type="submit" class="btn btn-primary">Send</button>
+      </form>
+
       <p class="mt-6 text-xs leading-5 text-base-content/50">
         <%= if @session do %>
           Continuing this session. What it has already said is below; what is said
@@ -59,18 +71,6 @@ defmodule VoiceAssistantWeb.CallComponents do
         class="mt-6 min-h-16 whitespace-pre-wrap text-sm leading-6 text-base-content/80"
       >
       </p>
-
-      <form id="call-form" class="mt-4 flex flex-wrap items-center gap-2">
-        <label class="sr-only" for="call-text">Type a message</label>
-        <input
-          id="call-text"
-          type="text"
-          class="input input-bordered flex-1"
-          placeholder="Type a message instead of speaking"
-          autocomplete="off"
-        />
-        <button id="call-send" type="submit" class="btn btn-primary">Send</button>
-      </form>
 
       <pre
         id="call-log"

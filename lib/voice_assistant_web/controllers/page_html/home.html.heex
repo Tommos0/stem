@@ -1,17 +1,16 @@
 <Layouts.flash_group flash={@flash} />
 <div class="px-4 py-10 sm:px-6 sm:py-16 lg:px-8 xl:px-28">
   <div class="mx-auto max-w-2xl">
-    <h1 class="text-2xl font-semibold tracking-tight">Stem</h1>
+    <div class="flex flex-wrap items-center justify-end gap-4">
+      <.form for={%{}} id="new-session" action={~p"/sessions"} method="post">
+        <button type="submit" class="btn btn-sm">New session</button>
+      </.form>
+    </div>
 
     <CallComponents.call_panel session={@session} turns={@turns} call_log_lines={@call_log_lines} />
 
     <div id="sessions" class="mt-8">
-      <div class="flex flex-wrap items-center justify-between gap-4">
-        <h2 class="text-lg font-semibold tracking-tight">Sessions</h2>
-        <.form for={%{}} id="new-session" action={~p"/sessions"} method="post">
-          <button type="submit" class="btn btn-sm">New session</button>
-        </.form>
-      </div>
+      <h2 class="text-lg font-semibold tracking-tight">Sessions</h2>
       <p class="mt-2 text-sm leading-6 text-base-content/70">
         A session is one conversation, kept between calls: the one below is the one
         you were last in, and any of them can be continued from its page.

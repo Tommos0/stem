@@ -20,9 +20,12 @@ defmodule VoiceAssistantWeb.PageControllerTest do
     id
   end
 
-  # SESS-17: both call pages carry the text box a message is typed in, beside
-  # the microphone, so a message can be typed with the microphone off.
-  test "the call panel carries the text box beside the microphone (SESS-17)", %{conn: conn} do
+  # SESS-17, SESS-20: both call pages carry the text box a message is typed in,
+  # directly under the microphone — above what the session has said and this
+  # call's conversation — so a message can be typed with the microphone off.
+  test "the call panel carries the text box under the microphone (SESS-17, SESS-20)", %{
+    conn: conn
+  } do
     session = Session.begin()
 
     pages = [
@@ -35,20 +38,34 @@ defmodule VoiceAssistantWeb.PageControllerTest do
       assert html =~ ~s(id="call-text")
       assert html =~ ~s(id="call-send")
       assert html =~ "Enable microphone"
+
+      # The microphone comes first and the text box directly under it (SESS-20).
+      {mic_at, _} = :binary.match(html, ~s(id="call-mic"))
+      {text_at, _} = :binary.match(html, ~s(id="call-text"))
+      {transcript_at, _} = :binary.match(html, ~s(id="call-transcript"))
+
+      assert mic_at < text_at
+      assert text_at < transcript_at
+      refute binary_part(html, mic_at, text_at - mic_at) =~ ~s(id="call-log")
     end
   end
 
-  # SESS-18, SESS-19: the main page opens with the call panel — the microphone,
-  # the text box and the transcript — and lists the sessions below it, with no
-  # introductory paragraph between the heading and the panel.
-  test "the main page opens with the call panel, the sessions below it (SESS-18, SESS-19)", %{
+  # SESS-18, SESS-19: the main page opens with the button that begins a new
+  # session and the call panel — the microphone, the text box and the transcript
+  # — and lists the sessions below it, with no heading and no introductory
+  # paragraph above either.
+  test "the main page opens with the new session button and the call panel (SESS-18, SESS-19)", %{
     conn: conn
   } do
     html = html_response(get(conn, ~p"/"), 200)
 
+    {button_at, _} = :binary.match(html, ~s(id="new-session"))
     {panel_at, _} = :binary.match(html, ~s(id="call"))
     {sessions_at, _} = :binary.match(html, ~s(id="sessions"))
+    assert button_at < panel_at
     assert panel_at < sessions_at
+    assert html =~ ~s(action="/sessions")
+    assert html =~ "New session"
 
     # What the panel is made of is above the list too (SESS-18).
     {mic_at, _} = :binary.match(html, ~s(id="call-mic"))
@@ -58,10 +75,12 @@ defmodule VoiceAssistantWeb.PageControllerTest do
     assert text_at < sessions_at
     assert transcript_at < sessions_at
 
-    # Between the heading and the panel there is nothing to read (SESS-19).
-    {heading_end, 5} = :binary.match(html, "</h1>")
-    assert heading_end < panel_at
-    refute binary_part(html, heading_end, panel_at - heading_end) =~ "<p"
+    # Above the button there is no heading and nothing to read (SESS-19).
+    refute html =~ "<h1"
+    {container_at, _} = :binary.match(html, ~s(class="mx-auto max-w-2xl"))
+    above = binary_part(html, container_at, button_at - container_at)
+    refute above =~ "<p"
+    refute above =~ "<h1"
   end
 
   test "GET / shows the call panel and the log pane (LOG-5, LOG-7)", %{conn: conn} do
