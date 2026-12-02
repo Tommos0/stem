@@ -290,4 +290,10 @@ defmodule VoiceAssistant.Chat.LLM.OpenRouter do
   # recognise it, not a whole body in a log line.
   defp brief(text) when is_binary(text), do: String.slice(text, 0, 120)
   defp brief(other), do: other
+
+  # LAT-9: the model's first token measured 763 to 964 ms against this vendor on
+  # this machine, and 750 is the share a call is reported over
+  # (`specs/latency.md`).
+  @impl true
+  def budget, do: [llm_budget_ms: 750]
 end

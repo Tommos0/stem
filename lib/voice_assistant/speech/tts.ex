@@ -36,6 +36,19 @@ defmodule VoiceAssistant.Speech.TTS do
   @callback defaults() :: keyword()
 
   @doc """
+  The budget this provider's stage is held to (LAT-9), when it declares one.
+
+  The number is the provider's own and not the machine's, because what a stage
+  costs depends on what it answers with: a local voice answers a clause whole,
+  counted when its last frame arrives, where a vendor's first frame is all the
+  path waits for. A provider that declares nothing here has no budget — its
+  stage cannot be over a share nobody named.
+  """
+  @callback budget() :: keyword()
+
+  @optional_callbacks budget: 0
+
+  @doc """
   Opens a stream for one reply, sending `{tag, event}` to `owner`.
 
   A stage that cannot be opened at all — a missing key, say — answers

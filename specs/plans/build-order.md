@@ -105,8 +105,9 @@ the transcript says what was and was not spoken.
 ## 6. The latency harness as a gate
 
 - Fake providers with configured delays (`HARNESS-2`, `HARNESS-3`), carrying the
-  delays a live call measures — ~0.9 s to the model's first token, ~0.26 s for
-  synthesis's first frame — so what the budget holds is the pipeline's own
+  delays the shipped configuration measures — ~0.9 s to the model's first token,
+  ~0.55 s for a local voice's first clause, ~215 ms per second of speech for the
+  recogniser's final (`PROV-15`) — so what the budget holds is the pipeline's own
   millimetres rather than the vendors'
 - `LAT-1` to `LAT-3` asserted, and failing the suite (`LAT-6`, `LAT-7`)
 
@@ -153,26 +154,33 @@ provider's first audio frame costs 0.17 to 0.53 s warm at 14 to 237 characters
 service 0.17–0.53 / 0.40–1.00 / 1.26–1.65 s), and 1.3 to 3.1 s for the first
 clause after a service starts. Measured through the production call, the longest
 silence between two clauses is 25 to 35 ms for both voices at every one of those
-lengths (115 ms at worst), against LAT-3's 500 ms, and every clause of a normal length is over
-`:tts_budget_ms` (426 to 542 ms), which LAT-4 logs (`docs/agents/voice.md`).
+lengths (115 ms at worst), against LAT-3's 500 ms, and a clause of a normal
+length (426 to 542 ms) sits under the share the local voices declare, 600, which
+is why that number is not a vendor's 300 (`LAT-9`, `docs/agents/voice.md`).
 
 The decision that paragraph was for: **a call may speak with the local voice.**
 `:tts` pointed at Piper or at the speech service is configuration (PROV-6). What
 it spends is LAT-1, twice over: the first clause's synthesis, about 550 ms at
 `:clause_max_chars` 80, and the cold start, 1.3 to 3.1 s for the first clause
 after a service starts, which is LAT-1's whole budget. The 550 ms matters
-because LAT-1's 1500 ms is not mostly spare: 300 ms of it is the silence window
-that has to pass before the end of speech is even known, 150–250 ms is the
-recogniser, and 760–960 ms is the model's first token — so a local voice sits at
-the top of what is left. It is therefore the right stage for a call whose model
-is fast and whose machine has warmed its service, and the wrong one for a call
-that must meet LAT-1 at p95 with a slow model; a vendor's first frame is about
-260 ms, and a shorter `:clause_max_chars` is the other way to buy it back.
+because LAT-1's 1500 ms is not mostly spare: the silence window that ends the
+utterance (`:silence_ms`, 1200) is behind the clock and not in it, 215 ms per
+second of speech is the recogniser's final, and 760–960 ms is the model's first
+token — so a local voice sits at the top of what is left, and with a slow model
+over it: 1502 to 2018 ms for a one-second utterance (`specs/latency.md`). It is
+therefore the right stage for a call whose model is fast and whose machine has
+warmed its service, and the wrong one for a call that must meet LAT-1 at p95
+with a slow model; a vendor's first frame is about 260 ms, and a shorter
+`:clause_max_chars` buys about 150 to 350 ms of it and not the 450 to 950 ms
+that is missing, so what would close it is the final's decode off the critical
+path (PIPE-5, PROV-11).
 
 Made the default since: `:stt` and `:tts` are shipped pointed at the service
-(`PROV-15`), and `:tts_budget_ms` was raised from 300 to 600 for it, in a change
-that says so in `specs/latency.md`. What the local voice spends is still LAT-1's
-first clause, so the trade above is the one a call makes by default now.
+(`PROV-15`), and the local voices declare `:tts_budget_ms` 600 while a vendor's
+declares 300 (`LAT-9`, `specs/latency.md`). What the local voice spends is still
+LAT-1's first clause, so the trade above is the one a call makes by default now
+— and the shipped default does not meet LAT-1 at p95, deliberately: the number
+stays and the miss is written down (`specs/latency.md`).
 
 ## Open decisions for the user
 

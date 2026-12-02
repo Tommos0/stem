@@ -140,35 +140,14 @@ config :voice_assistant, :voice,
   # Where a clause is cut, never how long one may be: no latency is spent here.
   clause_min_chars: 16,
   # The longest silence allowed between two clauses of one reply (LAT-3).
-  clause_gap_ms: 500,
-  # Each stage's own budget, for LAT-4: LAT-1's 1500 ms divided between the
-  # three stages that spend it, so a stage over its own share is the one that
-  # broke the path's budget. A tripwire, not a target — a stage over its share
-  # is logged and the utterance still completes.
-  #
-  # The model's share is the one to expect a real call to exceed: measured live
-  # against OpenRouter, its first token came 763 to 964 ms after the request.
-  # That is the number the line exists to report.
-  #
-  # The synthesis share is sized on a clause answered whole, because a local
-  # voice is what `:tts` is pointed at (PROV-15): 426 to 542 ms for 66 to 82
-  # characters on this machine, counted when the clause's last frame arrives, so
-  # 600 is one clause with headroom. It still trips on the first clause after a
-  # service starts (1.3 to 3.1 s), which is what the tripwire is for. Sized for a
-  # vendor's first frame (~260 ms) it would report every clause of a normal
-  # reply; `specs/latency.md` says why it is 600 and not 300.
-  #
-  # The recognition share is the local recogniser's (PROV-15), and what it costs
-  # is a share of how long the user spoke rather than a fixed number: it decodes
-  # the utterance once more when the speech ends, at about 215 ms per second of
-  # audio measured on this machine (1 s 256 ms, 3 s 700 ms, 5 s 1140 ms, 8 s
-  # 1745 ms), so five seconds of speech land at about 1.1 s. 1200 is that with
-  # headroom and still trips past about five and a half seconds of speech, which
-  # is the case the line is for; sized on a vendor's 150 to 250 ms it would
-  # report every utterance past two seconds (`specs/latency.md`).
-  stt_budget_ms: 1200,
-  llm_budget_ms: 750,
-  tts_budget_ms: 600
+  clause_gap_ms: 500
+
+# Each stage's own budget for LAT-4 is the share its own provider declares,
+# so it travels with the provider a stage is pointed at rather than with the
+# machine (LAT-9): `lib/voice_assistant/providers.ex` reads them, and
+# `specs/latency.md` says what each number is sized on. Naming
+# `:stt_budget_ms`, `:llm_budget_ms` or `:tts_budget_ms` here replaces one for
+# the whole machine.
 
 # The tools a call offers the model, and the grant that decides which (TOOL-1,
 # TOOL-2). The grant is the authorisation — nothing is approved per call on the

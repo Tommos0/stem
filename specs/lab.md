@@ -128,6 +128,11 @@ own line gives (LAB-13, LAB-30).
   too; a model the chosen vendor does not offer is not one the page leaves on
   show, so the choice a call is started with names a vendor and a model that
   vendor offers (LAB-7, LAB-8).
+- **LAB-34** The call a page starts runs the machine's `:voice` settings as any
+  call does — the clause lengths, the detector's window and the stage budgets
+  each provider declares for itself (LAT-9) among them — so a page measures the
+  path a call runs; what the page asks for itself, its stages, its capture and
+  its level samples, is added to them and takes nothing of the machine's away.
 
 ## Configuration
 
@@ -189,6 +194,10 @@ own line gives (LAB-13, LAB-30).
   one level sample per `:trace_sample_ms` of the frames it received, carrying
   the loudest level and the number of frames it covers, and sends none for a
   page that did not ask.
+- `test/voice_assistant/lab_test.exs` (LAB-34) — a call started from a page's
+  settings runs the machine's `:voice` settings, the detector's window and the
+  stage budgets among them, and a setting the call names for itself goes over
+  them.
 - `test/voice_assistant_web/lab_socket_test.exs` (LAB-19, LAB-20, LAB-25,
   LAB-30) — a page is sent the entries of the stages it runs and the call's own
   and no entry of a stage it does not run; an entry carries its time, its

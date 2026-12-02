@@ -102,4 +102,11 @@ defmodule VoiceAssistant.Speech.STT.Sherpa do
   defp url do
     Application.get_env(:voice_assistant, :sherpa, []) |> Keyword.get(:url) || @url
   end
+
+  # LAT-9: what the recogniser's final costs is a share of how long the user spoke
+  # rather than a fixed number — about 215 ms per second of audio on this machine
+  # — so 1200 holds five seconds of speech and still trips past about five and a
+  # half (`specs/latency.md`).
+  @impl true
+  def budget, do: [stt_budget_ms: 1200]
 end

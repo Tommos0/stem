@@ -986,6 +986,41 @@ defmodule VoiceAssistant.CallTest do
     assert Call.state(id) == :listening
   end
 
+  # LAT-9: the budget a stage is held to is the share its own provider declares,
+  # so a call is over it with nothing configured: the number travels with the
+  # provider and not with the machine.
+  test "a stage's budget is the share its provider declares (LAT-9)" do
+    {id, _pid} = start_call(llm: [provider: VoiceAssistant.CallTest.BudgetLLM])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:log, %{kind: "violation", text: text}}}, 2_000
+    assert text =~ "llm over budget"
+    assert text =~ "budget -1 ms"
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+    assert Call.state(id) == :listening
+  end
+
+  # LAT-9: what `:voice` names replaces the share the provider declares — the
+  # same call, held to a number of its own.
+  test "a budget named in :voice replaces the provider's own (LAT-9)" do
+    {id, _pid} =
+      start_call(
+        llm: [provider: VoiceAssistant.CallTest.BudgetLLM],
+        voice: [llm_budget_ms: 60_000]
+      )
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    # The provider declares -1 ms, so a call with no violation is a call the
+    # configured budget decided.
+    refute_receive {:voice, {:log, %{kind: "violation", text: _}}}, 500
+    assert_receive {:voice, {:timing, _ms}}, 5_000
+    assert Call.state(id) == :listening
+  end
+
   # PIPE-3: a call whose reply has no model in it says the transcript itself.
   test "a call with no model in its reply speaks the transcript (PIPE-3)" do
     {id, _pid} = start_call(stages: [:stt, :tts], llm: [notify: self()])
@@ -1779,4 +1814,24 @@ defmodule VoiceAssistant.CallTest do
       quiet_ms -> :ok
     end
   end
+end
+
+defmodule VoiceAssistant.CallTest.BudgetLLM do
+  @moduledoc false
+  # A model whose stage declares a budget of its own (LAT-9): the call is held to
+  # what its provider says, with nothing configured, because the number is the
+  # provider's and `:voice` is the machine's.
+  @behaviour VoiceAssistant.Chat.LLM
+
+  @impl true
+  def defaults, do: VoiceAssistant.FakeLLM.defaults()
+
+  @impl true
+  def open(owner, tag, messages, settings),
+    do: VoiceAssistant.FakeLLM.open(owner, tag, messages, settings)
+
+  # No reply is under a negative share, so the declaration is what the call is
+  # held to whatever the fake's own timing turns out to be.
+  @impl true
+  def budget, do: [llm_budget_ms: -1]
 end

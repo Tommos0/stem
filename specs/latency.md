@@ -44,6 +44,9 @@ latency it did not have to.
   reported as advice.
 - **LAT-8** The measured values of the last harness run are written into the
   commit message of any change that touches the audio path.
+- **LAT-9** A stage's budget is the share its own provider declares for it, and
+  a budget named in the call's `:voice` settings replaces it; a stage pointed at
+  another provider than the configured one is held to that provider's share.
 
 A clause answered whole is not a gap. A vendor that answers a clause as one WAV
 — the local voices do (`specs/piper.md`, `specs/sherpa.md`) — hands the stage
@@ -57,23 +60,46 @@ clause is at most `:clause_max_chars` long, so bounded by its synthesis of about
 550 ms, and 1.3 to 3.1 s cold until the service has loaded its model — and not
 LAT-3.
 
-That is also why a local voice trips LAT-4 on every clause of a normal length:
-`:tts_budget_ms` is sized on a vendor's first frame (about 260 ms), where a
-clause answered whole is counted when its last frame arrives, at 426 to 542 ms
-for 66 to 82 characters. The tripwire is doing its job and the utterance still
-completes. A machine that runs only local voices may raise its share
-deliberately, in a change that says so here.
+A local voice trips LAT-4 on every clause of a normal length when its share is
+sized on a vendor's first frame (about 260 ms): a clause answered whole is
+counted when its last frame arrives, at 426 to 542 ms for 66 to 82 characters.
+The tripwire is doing its job and the utterance still completes — what it says
+is that the number belongs to the stage and not to the machine. Each stage's
+provider declares the share its own answer is held to (LAT-9), so a call is held
+to the number of the provider it runs: a vendor whose first frame comes in
+260 ms keeps 300, and a voice that answers a clause whole takes 600. A call that
+switches voice (`specs/voice-switch.md`, VOICE) takes the new provider's share
+with it, and `:voice` still wins over both — a machine that settles on a number
+of its own says it there.
 
 The shipped default is that case: the tree points `:stt` and `:tts` at the
 service (PROV-15), so a normal call listens with parakeet and speaks with a local
-voice, and a clause of a normal reply costs it 426 to 542 ms. `:tts_budget_ms` is
-therefore 600 here — raised in the change that made the local voice the default,
-which is what this section asks of a machine that has settled on one. 600 holds a
-whole clause of a clause's length with headroom and still trips on the first
-clause after the service starts, 1.3 to 3.1 s, which is the case the tripwire is
-for. What the default spends is LAT-1's first clause — about 550 ms at
-`:clause_max_chars` 80 warm, and the cold start above — and not LAT-3, which the
-local voices measured at 25 to 35 ms over the runs taken.
+voice, and a clause of a normal reply costs it 426 to 542 ms. The local voices
+therefore declare 600 (LAT-9) — one whole clause of a clause's length with
+headroom, and still a trip on the first clause after the service starts, 1.3 to
+3.1 s, which is the case the tripwire is for. Sized on a vendor's first frame it
+would report every clause of a normal reply. What the default spends is LAT-1's
+first clause — about 550 ms at `:clause_max_chars` 80 warm, and the cold start
+above — and not LAT-3, which the local voices measured at 25 to 35 ms over the
+runs taken.
+
+The shipped default does not fit LAT-1 at p95, and that is a fact about the
+configuration rather than a gap in the pipeline. The clock starts when the end of
+speech is detected, so the silence window that ends the utterance (`:silence_ms`,
+1200, TURN-3) is behind it and not inside it; inside it are the recogniser's
+final at 215 ms per second of speech (256 ms for one second, 1140 ms for five),
+the model's first token at 760 to 960 ms, and the first clause's synthesis at 426
+to 742 ms as a live call measures it for 66 to 82 characters — 1502 ms at the
+fast end and 2018 ms at the slow one for a one-second utterance, against LAT-1's
+1500. Measured at the provider instead of through a call, the same clause's first
+audio is 0.40 to 1.15 s at 66 characters and 0.17 to 0.53 s at 14: the miss is at
+least the sum above and possibly wider, and a shorter `:clause_max_chars` buys
+about 150 to 350 ms of it — not the 450 to 950 ms that is missing — while
+spending the clause length to get it. What would buy it is the final's decode off
+the critical path, a turn started on a partial hypothesis (PIPE-5, PROV-11), and
+that is a change of its own. Until then LAT-1 is what a call with a vendor's
+voice and a fast model meets, and what the harness measures is the pipeline with
+the delays its configuration pins (LAT-6).
 
 Speech to text is the service's recogniser too (PROV-15), and what it costs is a
 share of how long the user spoke rather than a fixed number: the utterance is
@@ -96,24 +122,26 @@ the harness that would is the build order's phase 6 (`LAT-6`).
 
 ## Configuration
 
-Each budget is configuration with its default named here, so a slower machine
-can raise one deliberately, with the spec updated in the same change:
+A budget is the share its provider declares (LAT-9) rather than a number the
+machine has to keep in step with the provider it chose: `:stt_budget_ms`,
+`:llm_budget_ms` and `:tts_budget_ms` under `:voice` replace one for the call —
+or the machine — that names it, and a slower machine raises one deliberately,
+with the spec updated in the same change.
 
-- `:stt_budget_ms` (1200), `:llm_budget_ms` (750), `:tts_budget_ms` (600) —
-  per-stage, for LAT-4: each is sized on what its stage costs on a live call —
-  the local recogniser's 215 ms per second of audio, so 1200 holds five seconds
-  of speech, the model's 760 to 960 ms first token, and one
-  whole clause of synthesis, 426 to 542 ms measured on this machine for 66 to 82
-  characters — so a stage over its own share is the one that broke the path's
-  budget. Synthesis is the share that is no longer LAT-1's 1500 ms divided three
-  ways: a local voice answers a clause whole, and 300 ms would report every
-  clause of a normal reply (PROV-15). LAT-1 is measured over the whole path, and
-  these are tripwires rather than a division that has to add up. They are
-  tripwires and not targets — a stage over its share is logged
-  and the utterance still completes — and a call whose vendor is slower than
-  its share says so every time it is. A machine pointed at a vendor's recogniser
-  brings `:stt_budget_ms` back down: 450 was that vendor's 150 to 250 ms with
-  room.
+- `:stt_budget_ms` (the local recogniser's 1200, a vendor's 450),
+  `:llm_budget_ms` (750) and `:tts_budget_ms` (a local voice's 600, a vendor's
+  300) — per-stage, for LAT-4, each declared by the provider that stage is
+  pointed at (LAT-9) and sized on what its stage costs on a live call: the local
+  recogniser's 215 ms per second of audio, so 1200 holds five seconds of speech,
+  the model's 760 to 960 ms first token, and one whole clause of synthesis, 426
+  to 542 ms measured on this machine for 66 to 82 characters. Synthesis is the
+  share that is not LAT-1's 1500 ms divided three ways: a local voice answers a
+  clause whole, and 300 ms would report every clause of a normal reply (PROV-15).
+  LAT-1 is measured over the whole path, and these are tripwires rather than a
+  division that has to add up — a stage over its share is logged and the
+  utterance still completes, and a call whose vendor is slower than its share
+  says so every time it is. A stage pointed at a vendor's recogniser is held to
+  that provider's 450 without anybody changing a number (LAT-9).
 - `:first_audio_p95_ms` (1500) — LAT-1
 - `:barge_in_silence_ms` (150) — LAT-2
 - `:clause_gap_ms` (500) — LAT-3
@@ -143,6 +171,12 @@ can raise one deliberately, with the spec updated in the same change:
   clauses of one reply stays under `:clause_gap_ms`, and a stage that exceeds its
   own configured budget is logged as a violation naming the stage, the utterance
   and the measured value while the utterance is still completed.
+- `test/voice_assistant/call_test.exs` (LAT-9) — a stage's budget is the share
+  its provider declares, so a call is over it with nothing configured, and a
+  budget named in `:voice` replaces it.
+- `test/voice_assistant/providers_test.exs` (LAT-9) — each provider declares the
+  share its own stage is held to, and a stage pointed at another provider is held
+  to that provider's share.
 - No test: LAT-1, LAT-2, LAT-5 to LAT-8 — the harness that measures the first
   audio and the barge-in silence through the whole pipeline and fails the suite
   is phase 6, with barge-in itself in phase 5; LAT-5's filler needs a tool slow

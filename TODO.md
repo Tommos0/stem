@@ -3,34 +3,27 @@
 Open decisions and work not yet done. Requirement IDs are the specs' (`specs/`);
 `specs/plans/build-order.md` is the order the phases are built in.
 
+Settled, and written down in the specs rather than here: a stage's budget is the
+share its own provider declares (`specs/latency.md`, LAT-9), a lab page's call
+runs the machine's `:voice` settings (`specs/lab.md`, LAB-34), and
+`:clause_max_chars` stays at 80.
+
 ## Decide — needs the user
 
-- [ ] **`:tts_budget_ms` (300) is every clause of a local voice.** The budgets
-      have numbers now (`config/config.exs`: 450 / 750 / 300), but 300 is sized
-      on a vendor's first frame; a clause answered whole is counted when its
-      last frame arrives, 426–542 ms for 66–82 characters, so a call speaking
-      with Piper or the speech service logs a LAT-4 violation per clause. The
-      tripwire is working, and the utterance still completes (`specs/latency.md`).
-      Keep 300 and accept the log, or raise the synthesis share on a machine
-      that runs local voices only — a number, in a change that says so.
-- [ ] **`:clause_max_chars` (80) decides LAT-1's first audio**: clause cutting
-      waits for a sentence end, so the cut at a long sentence's last comma is
-      what starts the reply early, and a clause answered whole is synthesized at
-      the speaker's rate times this length (about 550 ms with a local voice). It
-      was raised from 30 and the "Ik kan de huidige lokale tijd opvragen." case
-      was the reason; the length is still worth a live measurement.
 - [ ] **The reply's audio frames go out at the frame interval, not all at once**
       — a deliberate deviation from the reply-loop brief. `assets/js/voice.js`
       stops playback when the call leaves `:speaking`, so writing a whole clause
       to the socket at once would truncate its last clause and let the tail play
       over a barge-in. If immediate writing is wanted, the page's playback has
       to change with it.
-- [ ] **LAT-1 (1500 ms to first audio at p95) is not demonstrated**, and by the
-      probe's numbers clause cutting alone does not meet it with
-      `openai/gpt-4o-mini`.
-      Nothing in this tree measured it: no test touches the network, and the
-      latency harness is phase 6. Either accept the requirement's status as it
-      stands, or change what the reply waits for.
+- [ ] **LAT-1 (1500 ms to first audio at p95) is undemonstrated, and the shipped
+      default does not meet it at p95** — decided: keep the number and accept the
+      miss rather than write the number up. `specs/latency.md` carries the
+      arithmetic (1502–2018 ms for a one-second utterance with the local voice
+      and a slow model) and what would close it: the recogniser's final off the
+      critical path, a turn started on a partial (PIPE-5, PROV-11). Phase 6
+      measures the pipeline with the shipped configuration's delays, so the suite
+      says what the path costs and not what a vendor got that afternoon.
 
 ## Phase 6 — the latency harness (`specs/harness.md`, LAT-6)
 

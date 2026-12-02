@@ -85,6 +85,11 @@ The shipped value of each is the local speech service for `:stt` and `:tts` and
 the OpenRouter vendor for `:llm` (PROV-15), with the stage's provider supplying
 the rest.
 
+A provider also declares the share its stage is held to — `budget/0`, one
+per-stage budget key — so the number a stage is reported over travels with the
+provider it is pointed at rather than with the machine (LAT-9,
+`specs/latency.md`).
+
 Built in: `VoiceAssistant.Speech.STT.Groq`, `…Chat.LLM.OpenRouter` and
 `…Speech.TTS.Groq`. Each of them speaks a vendor's HTTP API and nothing more,
 so a stage can be pointed at another vendor of the same shape — OpenAI's

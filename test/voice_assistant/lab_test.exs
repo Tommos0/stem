@@ -181,6 +181,37 @@ defmodule VoiceAssistant.LabTest do
     assert Call.state(id) == :listening
   end
 
+  # LAB-34: the call a page starts runs the machine's `:voice` settings as any
+  # call does — the detector's window and each stage's declared budget among
+  # them — so what a page measures is the path a call runs.
+  test "a page's call runs the machine's voice settings (LAB-34)" do
+    assert {:ok, settings} = Lab.choice("detection", %{})
+    {id, pid} = start_call(settings)
+
+    voice = :sys.get_state(pid).voice
+
+    # The machine's block is the suite's own here (`config/test.exs`): the
+    # window, the pre-roll and the shortest utterance it speaks in.
+    assert voice[:vad][:silence_ms] == 100
+    assert voice[:pre_roll_ms] == 60
+    assert voice[:min_utterance_ms] == 40
+
+    # And a budget is each stage's provider's share (LAT-9): the fakes declare
+    # none, so no stage of this call is over one.
+    assert voice[:stt_budget_ms] == nil
+    assert voice[:tts_budget_ms] == nil
+    assert Call.state(id) == :idle
+  end
+
+  # LAB-34: what the call names for itself goes over the machine's block, as it
+  # does for any call.
+  test "a setting a lab call names for itself goes over the machine's (LAB-34)" do
+    assert {:ok, settings} = Lab.choice("detection", %{})
+    {_id, pid} = start_call(Keyword.put(settings, :voice, clause_max_chars: 30))
+
+    assert :sys.get_state(pid).voice[:clause_max_chars] == 30
+  end
+
   # LAB-7: a page's pickers are the vendors and models configuration offers its
   # stages, and a stage with no entry offers none (PROV-6).
   test "a page's pickers are what configuration offers (LAB-7)" do

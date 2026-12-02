@@ -60,6 +60,35 @@ defmodule VoiceAssistant.Providers do
       else: provider_defaults(provider) |> Keyword.merge(Keyword.get(configured, :options, []))
   end
 
+  # Which setting holds which stage's budget (LAT-4, LAT-9).
+  @budget_keys %{stt: :stt_budget_ms, llm: :llm_budget_ms, tts: :tts_budget_ms}
+
+  @doc """
+  The budget a stage is held to, as its own provider declares it (LAT-9).
+
+  The share travels with the provider and not with the machine, so a call is
+  held to the number of the stage it actually runs. A provider that declares
+  none has no budget, which is `[]`: a stage cannot be over a share nobody
+  named.
+  """
+  @spec budget(atom()) :: keyword()
+  def budget(stage) when stage in @stages, do: budget(stage, provider(stage))
+
+  @doc """
+  The budget a stage is held to when it is pointed at `provider` (LAT-9).
+
+  `nil` is the provider configuration gives the stage, which is `budget/1`
+  (PROV-14).
+  """
+  @spec budget(atom(), module() | nil) :: keyword()
+  def budget(stage, nil), do: budget(stage)
+
+  def budget(stage, provider) when stage in @stages and is_atom(provider) do
+    if Code.ensure_loaded?(provider) and function_exported?(provider, :budget, 0),
+      do: Keyword.take(provider.budget(), [Map.fetch!(@budget_keys, stage)]),
+      else: []
+  end
+
   @doc """
   The key a stage sends with (PROV-7).
 

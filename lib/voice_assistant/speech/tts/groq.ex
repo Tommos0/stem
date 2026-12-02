@@ -175,4 +175,10 @@ defmodule VoiceAssistant.Speech.TTS.Groq do
   defp put_proxy(request) do
     Keyword.merge(request, Providers.req_options())
   end
+
+  # LAT-9: a vendor's first frame is about 260 ms and it answers the clause in
+  # chunks after computing it, so what a clause costs the path is that first
+  # frame; 300 is it with room (`specs/latency.md`).
+  @impl true
+  def budget, do: [tts_budget_ms: 300]
 end

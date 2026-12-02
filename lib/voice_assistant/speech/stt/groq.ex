@@ -112,4 +112,9 @@ defmodule VoiceAssistant.Speech.STT.Groq do
   defp put_proxy(request) do
     Keyword.merge(request, Application.get_env(:voice_assistant, :req_options, []))
   end
+
+  # LAT-9: a vendor's transcription answers in 150 to 250 ms, and 450 is that with
+  # room (`specs/latency.md`).
+  @impl true
+  def budget, do: [stt_budget_ms: 450]
 end

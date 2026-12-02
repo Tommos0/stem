@@ -188,4 +188,11 @@ defmodule VoiceAssistant.Speech.TTS.Piper do
   defp url do
     Application.get_env(:voice_assistant, :piper, []) |> Keyword.get(:url) || @url
   end
+
+  # LAT-9: a clause answered whole is counted when its last frame arrives, 426 to
+  # 542 ms for 66 to 82 characters on this machine, so 600 is one clause with
+  # headroom — and still a trip on the cold start, which is what the number is
+  # for (`specs/latency.md`).
+  @impl true
+  def budget, do: [tts_budget_ms: 600]
 end

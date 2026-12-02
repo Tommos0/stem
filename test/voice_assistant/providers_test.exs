@@ -75,6 +75,25 @@ defmodule VoiceAssistant.ProvidersTest do
     assert {:error, _} = Providers.key(:stt, api_key: "")
   end
 
+  # LAT-9: the budget a stage is held to is the share its own provider declares,
+  # so it travels with the provider and not with the machine — and a stage
+  # pointed at another provider is held to that provider's share.
+  test "a stage's budget is the share its provider declares (LAT-9)" do
+    assert Providers.budget(:stt) == [stt_budget_ms: 1200]
+    assert Providers.budget(:tts) == [tts_budget_ms: 600]
+    assert Providers.budget(:llm) == [llm_budget_ms: 750]
+
+    # The same provider by name, and none at all, are the configured one.
+    assert Providers.budget(:tts, nil) == Providers.budget(:tts)
+    assert Providers.budget(:tts, VoiceAssistant.Speech.TTS.Sherpa) == [tts_budget_ms: 600]
+
+    # Another vendor: its own share, and a provider that declares none has no
+    # budget rather than another vendor's.
+    assert Providers.budget(:tts, VoiceAssistant.Speech.TTS.Groq) == [tts_budget_ms: 300]
+    assert Providers.budget(:stt, VoiceAssistant.Speech.STT.Groq) == [stt_budget_ms: 450]
+    assert Providers.budget(:stt, FakeSTT) == []
+  end
+
   # PROV-14: a stage pointed at another provider than its configured one is
   # built from that provider's own defaults, so the configured vendor's address
   # and key reach no other vendor — which is what a lab page's choice does

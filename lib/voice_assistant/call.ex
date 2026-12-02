@@ -146,14 +146,32 @@ defmodule VoiceAssistant.Call do
     Providers.settings(stage, Keyword.get(given, :provider)) |> Keyword.merge(given)
   end
 
-  defp init(opts, session) do
-    settings =
-      Application.get_env(:voice_assistant, :voice, [])
-      |> Keyword.merge(Keyword.get(opts, :voice, []))
+  # LAT-9: the settings a call runs with. Each stage's budget is the share its
+  # own provider declares, under what the call or the machine names, so a call
+  # is held to the number of the stage it actually runs and a machine that
+  # settles on a number of its own still has the last word.
+  defp voice_settings(stages, given) do
+    Enum.reduce(stages, given, fn {stage, settings}, voice ->
+      Keyword.merge(Providers.budget(stage, settings[:provider]), voice)
+    end)
+  end
 
+  defp init(opts, session) do
     stt = stage_settings(:stt, opts)
     llm = stage_settings(:llm, opts)
     tts = stage_settings(:tts, opts)
+
+    # What this call names for itself, over what the machine names (:voice) —
+    # kept on its own, because a stage's budget is its provider's share and a
+    # switch of voice takes the new provider's with it, not the old one's
+    # (LAT-9).
+    configured =
+      Application.get_env(:voice_assistant, :voice, [])
+      |> Keyword.merge(Keyword.get(opts, :voice, []))
+
+    # LAT-9: what the call runs with is the machine's block, each stage's own
+    # provider's budget under it, and what the call named over both.
+    settings = voice_settings(%{stt: stt, llm: llm, tts: tts}, configured)
 
     # The grant is read here and nowhere else: what this call offers the model is
     # what the user had granted when it started, for the whole of the call
@@ -180,6 +198,7 @@ defmodule VoiceAssistant.Call do
       echo: Echo.new(Keyword.get(settings, :echo, [])),
       started_at: now(),
       voice: settings,
+      voice_given: configured,
       stages: Keyword.get(opts, :stages, [:stt, :llm, :tts]),
       turn: 0,
       state: :idle,
@@ -1330,7 +1349,18 @@ defmodule VoiceAssistant.Call do
   # on, the reply in flight handing its own stage the same one, and the line that
   # names it.
   defp voice_settled(state, {:ok, vendor, settings}) do
-    state = %{state | tts_settings: settings, tts_provider: settings[:provider]}
+    # LAT-9: the share the call is held to moves with the voice, since what a
+    # clause costs is the new provider's own answer.
+    state = %{
+      state
+      | tts_settings: settings,
+        tts_provider: settings[:provider],
+        voice:
+          voice_settings(
+            %{stt: state.stt_settings, llm: state.llm_settings, tts: settings},
+            state.voice_given
+          )
+    }
 
     # A reply already speaking is told, so that its next clause is the new
     # voice's; the clause in flight finishes with the one before it (VOICE-2).

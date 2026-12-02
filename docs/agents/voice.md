@@ -38,8 +38,8 @@ frames is 25–35 ms for both local voices at clauses of 14 to 237 characters �
 bounded by `:clause_max_chars` and its own rate, about 550 ms at 80 characters —
 and its cold start, 1.3 to 3.1 s for the first clause after a service starts
 while it loads its model. `:tts_budget_ms` was 300, sized on a vendor's first
-frame, which reported every clause of a normal length (426–542 ms); it is 600
-since the local voice became the default (`PROV-15`), so the tripwire now
+frame, which reported every clause of a normal length (426–542 ms); a local
+voice now declares 600 for its stage and a vendor 300 (`LAT-9`), so the tripwire
 reports the cold start and a clause past `:clause_max_chars` rather than every
 clause. A call is given the local voice by default; what has to be arranged is
 the warm-up (`specs/piper.md`, LAT-8, and phase 9 of
@@ -56,13 +56,15 @@ Under 1500 ms end to end at p95 (`LAT-1`) is roughly, measured on a live call
 
 | Stage | What it takes |
 | --- | --- |
-| end-of-speech detection | 300 ms of silence, by definition (VAD has to hear it) |
-| speech to text final | 150–250 ms for a short utterance |
+| end-of-speech detection | before the clock, not in it: `:silence_ms` (1200) passes first |
+| speech to text final | 150–250 ms, and 215 ms per second of speech for the local recogniser |
 | model first token | 760–960 ms, and this is the variable one |
-| the clause's cut, and the first frame of its audio | 50–290 ms, the cut plus the vendor's first bytes (`PROV-12`) |
+| the first clause's synthesis | 426–742 ms for a local voice; ~260 ms for a vendor's first frame |
+| the clause's cut and the playout lead | ~60 ms (`:playout_lead_ms`) |
 
-The first row is the trap: the silence window that ends the utterance *is* the
-first 300 ms of the budget, so it is the first thing to make adjustable. The
+The rows add up past the budget on the shipped configuration — 1502 to 2018 ms
+for a one-second utterance against 1500, which `specs/latency.md` says and says
+what would buy back: the recogniser's final off the critical path. The
 second trap is that a vendor's "streaming" often means "sends the answer in
 chunks after it has computed all of it" — measure time to *first* event, per
 provider, and write it down. A stage that only ever emits one event is not
