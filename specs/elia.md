@@ -19,8 +19,12 @@ The grant is the authorisation, as for every tool on the audio path (TOOL-4):
 nobody can be asked to click mid-sentence, so what a call may do is settled
 before it starts. Elia's turn is longer than any tool that answers locally —
 `ask_elia` is the slow tool LAT-5's filler was written for and left unbuilt — so
-its deadline is set to cover a turn, and the caller is told what happened rather
-than left with a turn that ended in nothing.
+it is an asynchronous tool (`specs/async-conversation.md`, ASYNC-1): its call
+starts a background task and the model is told at once that Elia is on it, the
+conversation goes on, and Elia's reply is presented when the call is free. Its
+deadline is therefore no longer the turn's (TOOL-5) but the call's task
+deadline, `:task_timeout_ms` (ASYNC-14, TOOL-9), and a task that outlives it is
+presented as a timeout like any other result.
 
 ## Requirements
 
@@ -34,12 +38,14 @@ than left with a turn that ended in nothing.
   is answered as unavailable, and no request is made to Elia (TOOL-3).
 - **ELIA-5** Elia's address and its token come from configuration; the token is
   kept outside the tree and never committed to it (AUTH).
-- **ELIA-6** A call is deadlined by the tools' timeout; one that outlives it is
+- ~~**ELIA-6** A call is deadlined by the tools' timeout; one that outlives it is
   answered to the model as a timeout, and the assistant says so in speech
-  (TOOL-5).
-- **ELIA-7** A call answered as a timeout is not retried and not queued by the
+  (TOOL-5).~~ Retired: `ask_elia` is asynchronous, so the turn's deadline no
+  longer applies to it; its deadline is the task deadline of ASYNC-14 (TOOL-9).
+- ~~**ELIA-7** A call answered as a timeout is not retried and not queued by the
   tool: Elia's own turn carries on, and the tool is called again to learn what
-  became of it.
+  became of it.~~ Retired: a call is no longer answered as a timeout by the
+  turn; a task past its deadline is presented as a timeout result (ASYNC-14).
 - **ELIA-8** Elia's refusals are answered distinctly — Elia unreachable, its
   token refused, a request of its own still running, and a request with no text —
   so the assistant can say which happened.
@@ -67,16 +73,17 @@ than left with a turn that ended in nothing.
 
 - `:elia_url` — the route ELIA-3 posts to.
 - `:elia_token` — the token ELIA-5 sends, read from the environment.
-- `:tool_timeout_ms` — the deadline of ELIA-6, which has to cover Elia's own turn
-  rather than a tool that answers locally.
+- `:task_timeout_ms` — the deadline of a background task (ASYNC-14), which is
+  what bounds a call of this tool now that it is asynchronous (TOOL-9).
 - `:tool_filler_after_ms` (1500) — LAT-5's filler, which no tool has yet been
   slow enough to need.
 - `:tool_output_limit` — the truncation of ELIA-9 (TOOL-8).
 
 ## Out of scope
 
-- Streaming, polling or any push from Elia: calling the tool again is how
-  progress is learned, and a caller that wants to know asks.
+- Streaming, polling or any push from Elia beyond the one reply a task waits
+  for: calling the tool again is how progress is learned, and a caller that
+  wants to know asks.
 - The assistant announcing that it is asking Elia: a tool call's filler is
   LAT-5's, and an announcement before one is not it.
 - Elia's operations themselves — making, reading, answering, stopping a chat.
@@ -95,21 +102,22 @@ than left with a turn that ended in nothing.
   (ELIA-1 to ELIA-3, ELIA-5, ELIA-8, ELIA-10, ELIA-11)
 - `lib/voice_assistant/tools.ex` — the grant that decides whether it is offered
   (ELIA-1, ELIA-4)
-- `lib/voice_assistant/pipeline.ex` — the deadline, the filler and what the model
-  is told when one expires or a result is too long (ELIA-6, ELIA-7, ELIA-9,
-  LAT-5)
+- `lib/voice_assistant/pipeline.ex` — what the model is told when a result is
+  too long (ELIA-9)
+- `lib/voice_assistant/call.ex` — the background task the tool runs in, and its
+  deadline (ASYNC-3, ASYNC-14)
 
 ## Tests
 
 - `test/voice_assistant/tools/elia_test.exs` (ELIA-1, ELIA-2, ELIA-3, ELIA-4,
-  ELIA-5, ELIA-7, ELIA-8, ELIA-10, ELIA-11) — the capability it needs and the
+  ELIA-5, ELIA-8, ELIA-10, ELIA-11) — the capability it needs and the
   offer that follows from the grant and no more, the schema's one string
   argument, the text posted as one plain-text request carrying the configured
   address and token, Elia's reply being the tool's whole result, a call that was
   not offered it not finding it by name, each of Elia's refusals answered
   distinctly, Elia out of reach answered as unreachable, and a request that
-  failed not retried — all against an in-process `Plug` in Elia's place, so no
+  failed not retried, and the tool declaring itself asynchronous — all against an in-process `Plug` in Elia's place, so no
   test reaches the network (HARNESS).
-- `test/voice_assistant/tools_test.exs` (ELIA-6, ELIA-9) — the deadline of TOOL-5
-  and the truncation of TOOL-8 are the turn's and not this tool's, and this tool
-  adds none of its own: what that file covers for a tool is what covers this one.
+- `test/voice_assistant/tools_test.exs` (ELIA-9) — the truncation of TOOL-8 is
+  the turn's and not this tool's, and this tool adds none of its own: what that
+  file covers for a tool is what covers this one.

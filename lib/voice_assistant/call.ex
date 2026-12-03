@@ -11,6 +11,14 @@ defmodule VoiceAssistant.Call do
   barge-in (TURN-4, TURN-5): the utterance's process is terminated, with the
   stages under it, and the call is listening again before the next frame is
   looked at.
+
+  The call also owns what outlives a turn (`specs/async-conversation.md`): the
+  background tasks an asynchronous tool starts, which run under the call's own
+  supervisor and not under the utterance (ASYNC-3); the results they leave,
+  pending until a turn hands them to the model (ASYNC-4, ASYNC-7); the policy
+  that starts a turn for a result only when the call is free (ASYNC-6); and
+  silence mode, a hard block on the audio of any reply, which only the user's
+  own next turn lifts (ASYNC-9 to ASYNC-13).
   """
 
   require Logger
@@ -61,6 +69,14 @@ defmodule VoiceAssistant.Call do
   def audio(id, frame), do: GenServer.cast(via(id), {:audio, frame})
 
   def close(id), do: GenServer.cast(via(id), :close)
+
+  @doc """
+  Turns silence mode on (ASYNC-13): the `quiet` tool's way to the call it runs
+  for. A reply being spoken stops at once (ASYNC-10).
+  """
+  @spec quiet(GenServer.server()) :: :ok
+  def quiet(call) when is_binary(call), do: GenServer.call(via(call), :quiet)
+  def quiet(call), do: GenServer.call(call, :quiet)
 
   @doc """
   Starts a turn from text rather than from speech (LAB-3): what it says, in the
@@ -210,6 +226,14 @@ defmodule VoiceAssistant.Call do
         Keyword.get(opts, :min_utterance_ms, Keyword.get(settings, :min_utterance_ms, 240)),
       utterance: nil,
       utterance_pid: nil,
+      # The background tasks the call runs, by reference, and the results they
+      # left that no turn has taken yet, oldest first (ASYNC-3, ASYNC-4).
+      tasks: %{},
+      results: [],
+      # Silence mode, off when the call starts (ASYNC-9), and the phrases that
+      # turn it on (ASYNC-11).
+      silent?: false,
+      quiet_phrases: quiet_phrases(Keyword.get(settings, :quiet_phrases, [])),
       sup: nil,
       stamps: %{},
       idle_timer: nil,
@@ -274,6 +298,9 @@ defmodule VoiceAssistant.Call do
 
   def handle_call(:session, _from, state), do: {:reply, state.session, state}
 
+  # ASYNC-13: the model asked for quiet.
+  def handle_call(:quiet, _from, state), do: {:reply, :ok, silence(state, true, "tool")}
+
   # VOICE-13: the voices are read from configuration and the call's own settings,
   # so this answers on the call's own process with nothing opened (VOICE-16).
   def handle_call(:list_voices, _from, state) do
@@ -314,7 +341,13 @@ defmodule VoiceAssistant.Call do
   def handle_cast(:close, state),
     do: {:stop, :normal, state |> flush_levels() |> cancel_utterance() |> stop_stage()}
 
+  # ASYNC-10: while silence mode is on no frame of a reply is written — the
+  # gate is here, on the one path audio takes to the socket, and not in any
+  # agent's hands.
   @impl true
+  def handle_info({:utterance_audio, _ref, _frame}, %{silent?: true} = state),
+    do: {:noreply, state}
+
   def handle_info({:utterance_audio, ref, frame}, %{utterance: ref} = state) do
     state =
       if state.state == :thinking,
@@ -355,6 +388,54 @@ defmodule VoiceAssistant.Call do
     {:noreply, state}
   end
 
+  # ASYNC-4: a task answered or failed.
+  def handle_info({:task_done, ref, result}, state) do
+    case Map.pop(state.tasks, ref) do
+      {nil, _tasks} ->
+        {:noreply, state}
+
+      {task, tasks} ->
+        end_task(task)
+
+        {outcome, detail} =
+          case result do
+            {:ok, text} when is_binary(text) -> {:answered, text}
+            {:error, reason} -> {:failed, reason}
+            other -> {:failed, other}
+          end
+
+        {:noreply, %{state | tasks: tasks} |> task_result(task, outcome, detail)}
+    end
+  end
+
+  # ASYNC-14: a task past its deadline is stopped, and its result is a timeout.
+  def handle_info({:task_timeout, ref}, state) do
+    case Map.pop(state.tasks, ref) do
+      {nil, _tasks} ->
+        {:noreply, state}
+
+      {task, tasks} ->
+        end_task(task)
+        Process.exit(task.pid, :kill)
+        ms = now() - task.at
+        {:noreply, %{state | tasks: tasks} |> task_result(task, :timed_out, ms)}
+    end
+  end
+
+  # A task that went down without answering — an exit no tool's rescue caught —
+  # has failed (ASYNC-4).
+  def handle_info({:DOWN, monitor, :process, _pid, reason}, state) do
+    case Enum.find(state.tasks, fn {_ref, task} -> task.monitor == monitor end) do
+      nil ->
+        {:noreply, state}
+
+      {ref, task} ->
+        end_task(task)
+        state = %{state | tasks: Map.delete(state.tasks, ref)}
+        {:noreply, task_result(state, task, :failed, {:exit, reason})}
+    end
+  end
+
   def handle_info(:idle_timeout, state) do
     if state.state == :idle do
       state = log(state, "call", "call_end", "idle timeout", %{reason: "idle timeout"})
@@ -388,13 +469,25 @@ defmodule VoiceAssistant.Call do
     state =
       %{state | stt: nil, stt_tag: nil}
       |> log("stt", "stt", "final #{inspect(text)}", figures)
-      |> write("final", %{transcript: text, characters: String.length(text)})
+      # ASYNC-11: what was said decides silence mode before the reply is
+      # written, and the results a turn that is not silenced is handed stand in
+      # front of its transcript (ASYNC-7).
+      |> silence_by(text, "spoken")
 
-    state = measure_stt(state)
+    # The reply was started when the speech ended, before what was said was
+    # known: a turn that leaves silence on is a quiet one (ASYNC-10).
+    state = if state.silent?, do: hush(state), else: state
+
+    {results, state} = if state.utterance_pid, do: take_results(state), else: {[], state}
+
+    state =
+      state
+      |> write("final", %{transcript: text, characters: String.length(text)})
+      |> measure_stt()
 
     # The turn's transcript is what starts the reply (PIPE-9); a call with
     # nothing to answer with — no reply stage — is over with this turn.
-    state = if(state.utterance_pid, do: ask(state, text), else: turn_over(state))
+    state = if(state.utterance_pid, do: ask(state, text, results), else: turn_over(state))
 
     # A page that asked for this stage's input is given it with the hypothesis it
     # produced (LAB-13) — after the reply is under way, so that what a page asked
@@ -443,6 +536,12 @@ defmodule VoiceAssistant.Call do
   # state to its transcript with the reason.
   @impl true
   def terminate(reason, state) do
+    # ASYNC-3: the call's end stops its background tasks.
+    Enum.each(state.tasks, fn {_ref, task} ->
+      end_task(task)
+      Process.exit(task.pid, :kill)
+    end)
+
     write(state, "call_end", %{
       reason: reason_text(reason),
       turns: state.turn,
@@ -605,6 +704,7 @@ defmodule VoiceAssistant.Call do
       spoken_ms: VAD.spoken_ms(state.vad),
       min_utterance_ms: state.min_utterance_ms
     })
+    |> maybe_present()
   end
 
   defp end_of_speech(state) do
@@ -655,16 +755,24 @@ defmodule VoiceAssistant.Call do
   # rather than spoken (CONV-11).
   defp text_turn(state, text) do
     if reply_stages?(state) do
-      state =
+      # ASYNC-12: a typed message decides silence mode as a spoken final does,
+      # and a turn that is not silenced is handed the pending results (ASYNC-7).
+      {results, state} =
         state
         |> enter_turn()
-        |> write("final", %{
+        |> silence_by(text, "typed")
+        |> take_results()
+
+      state =
+        write(state, "final", %{
           transcript: text,
           characters: String.length(text),
           input: "typed"
         })
 
-      {:ok, pid, ref} = start_utterance(state, transcript: text)
+      {:ok, pid, ref} =
+        start_utterance(state, transcript: text, results: results, quiet: state.silent?)
+
       %{state | utterance: ref, utterance_pid: pid}
     else
       state
@@ -694,8 +802,8 @@ defmodule VoiceAssistant.Call do
     )
   end
 
-  defp ask(state, text) do
-    Utterance.ask(state.utterance_pid, text)
+  defp ask(state, text, results) do
+    Utterance.ask(state.utterance_pid, text, results)
     state
   end
 
@@ -743,7 +851,9 @@ defmodule VoiceAssistant.Call do
         |> log_echo()
 
       send(state.socket, {:voice, {:timing, ms}})
-      state
+
+      # ASYNC-6: the call is free again, so a result that waited is presented.
+      maybe_present(state)
     else
       state
     end
@@ -776,6 +886,181 @@ defmodule VoiceAssistant.Call do
     |> Map.put(:buffer, [])
     |> log_echo()
   end
+
+  ## background tasks (specs/async-conversation.md, ASYNC)
+
+  # ASYNC-3: the task runs under the call's own supervisor — beside the
+  # utterances, not under one — so a barge-in or the end of the turn leaves it
+  # running, and the call's end stops it. Its deadline is the call's task
+  # deadline and not the turn's (ASYNC-14, TOOL-9).
+  defp start_task(state, call, tool) do
+    owner = self()
+    ref = make_ref()
+    settings = state.tool_settings
+
+    run = fn -> send(owner, {:task_done, ref, Tools.run(tool, call.arguments, settings)}) end
+
+    {:ok, pid} =
+      DynamicSupervisor.start_child(state.sup, %{
+        id: ref,
+        start: {Task, :start_link, [run]},
+        restart: :temporary
+      })
+
+    task = %{
+      pid: pid,
+      monitor: Process.monitor(pid),
+      timer: Process.send_after(self(), {:task_timeout, ref}, Tools.task_timeout_ms(settings)),
+      id: call.id,
+      name: call.name,
+      arguments: call.arguments,
+      at: now()
+    }
+
+    # ASYNC-15: the start is a line on the page and in the transcript.
+    %{state | tasks: Map.put(state.tasks, ref, task)}
+    |> log("task", "task", "start #{call.name}", %{event: "start", name: call.name, id: call.id})
+    |> write("task", %{event: "start", id: call.id, name: call.name, arguments: call.arguments})
+  end
+
+  defp end_task(task) do
+    Process.cancel_timer(task.timer)
+    Process.demonitor(task.monitor, [:flush])
+  end
+
+  # ASYNC-4, ASYNC-5, ASYNC-15: what a task left is a pending result, naming the
+  # tool and what became of it, kept in the order results arrive. It is written
+  # to the transcript as it arrives — as a final, since it is something the next
+  # turn answers — but kept out of this turn's lines until a turn takes it, so the
+  # model is handed it once and where it was handed it (ASYNC-7).
+  defp task_result(state, task, outcome, detail) do
+    text =
+      task.name
+      |> Pipeline.task_result(task.arguments, outcome, detail)
+      |> Pipeline.tool_output(Tools.output_limit(state.tool_settings))
+
+    line =
+      transcript_line(state, "final", %{
+        transcript: text,
+        characters: String.length(text),
+        input: "task",
+        id: task.id,
+        name: task.name,
+        outcome: to_string(outcome)
+      })
+
+    result = %{name: task.name, outcome: outcome, text: text, line: line}
+
+    figures = %{event: "result", name: task.name, id: task.id, outcome: to_string(outcome)}
+
+    %{state | results: state.results ++ [result]}
+    |> log("task", "task", "#{outcome} #{task.name}: #{inspect(text)}", figures)
+    |> maybe_present()
+  end
+
+  # ASYNC-7: the pending results leave with the turn that takes them, and their
+  # lines join that turn's — in front of what the turn says — so the turns after
+  # it are asked with them where this one was. A turn taken while silence mode is
+  # on takes none: they wait for one the user hears.
+  defp take_results(%{silent?: true} = state), do: {[], state}
+  defp take_results(%{results: []} = state), do: {[], state}
+
+  defp take_results(state) do
+    lines = state.results |> Enum.map(& &1.line) |> Enum.reject(&is_nil/1)
+    texts = Enum.map(state.results, & &1.text)
+    {texts, %{state | results: [], turn_lines: state.turn_lines ++ lines}}
+  end
+
+  # ASYNC-6, ASYNC-9: the output policy. A turn is started for the oldest
+  # pending result only when nothing else is going on — silence mode off, no
+  # speech being collected or heard, no reply in flight — and the result is that
+  # turn's transcript, so it is answered, spoken and interrupted as any turn is
+  # (ASYNC-8).
+  defp maybe_present(%{results: []} = state), do: state
+
+  defp maybe_present(state) do
+    if free?(state), do: present(state), else: state
+  end
+
+  defp free?(state) do
+    not state.silent? and reply_stages?(state) and state.utterance_pid == nil and
+      state.state in [:idle, :listening] and state.stt == nil and not VAD.speaking?(state.vad)
+  end
+
+  defp present(state) do
+    [result | rest] = state.results
+
+    state =
+      %{state | results: rest}
+      |> enter_turn()
+      |> Map.update!(:turn_lines, &(&1 ++ List.wrap(result.line)))
+      |> log("task", "task", "presented #{result.name}", %{
+        event: "presented",
+        name: result.name,
+        outcome: to_string(result.outcome)
+      })
+
+    {:ok, pid, ref} = start_utterance(state, transcript: result.text)
+    %{state | utterance: ref, utterance_pid: pid}
+  end
+
+  ## silence mode (ASYNC-9 to ASYNC-13)
+
+  # ASYNC-11, ASYNC-12: what the user said turns silence mode on when it holds a
+  # quiet phrase, and off when it does not.
+  defp silence_by(state, text, by) do
+    silence(state, quiet_phrase?(text, state.quiet_phrases), by)
+  end
+
+  defp silence(%{silent?: on} = state, on, _by), do: state
+
+  defp silence(state, on, by) do
+    state = %{state | silent?: on}
+    text = if on, do: "silence on (#{by})", else: "silence off (#{by})"
+
+    state =
+      state
+      |> log("call", "silence", text, %{silence: if(on, do: "on", else: "off"), by: by})
+      |> write("silence", %{on: on, by: by})
+
+    if on, do: hush(state), else: state
+  end
+
+  # ASYNC-10: a reply in flight stops at once — the utterance drops what it
+  # holds and synthesizes nothing more, the page is told to drop what it has
+  # queued (XPORT-10), and the gate in the write path drops whatever is still on
+  # its way.
+  defp hush(state) do
+    if state.utterance_pid, do: Utterance.quiet(state.utterance_pid)
+    if state.state == :speaking, do: notify(state, {:interrupted, %{reason: :quiet}})
+    state
+  end
+
+  # A phrase is matched on whole words, case-insensitively: the text and the
+  # phrase are both read as their words, and the phrase has to be a run of the
+  # text's.
+  defp quiet_phrase?(text, phrases) do
+    words = " " <> normalize(text) <> " "
+    Enum.any?(phrases, &String.contains?(words, " " <> &1 <> " "))
+  end
+
+  defp quiet_phrases(phrases) when is_list(phrases) do
+    phrases
+    |> Enum.filter(&is_binary/1)
+    |> Enum.map(&normalize/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp quiet_phrases(_phrases), do: []
+
+  defp normalize(text) when is_binary(text) do
+    text
+    |> String.downcase()
+    |> String.replace(~r/[^\p{L}\p{N}]+/u, " ")
+    |> String.trim()
+  end
+
+  defp normalize(_text), do: ""
 
   ## the speech-to-text stage
 
@@ -1029,6 +1314,10 @@ defmodule VoiceAssistant.Call do
     |> write("error", %{reason: inspect(reason)})
   end
 
+  # ASYNC-2, ASYNC-3: the turn answered the model that a task has started; the
+  # call starts it, under itself.
+  defp reply(state, {:task_start, call, tool}), do: start_task(state, call, tool)
+
   defp reply(state, {:done, _reason}), do: state
   defp reply(state, _event), do: state
 
@@ -1123,9 +1412,19 @@ defmodule VoiceAssistant.Call do
   defp write(%{session: nil} = state, _kind, _fields), do: state
 
   defp write(state, kind, fields) do
+    line = transcript_line(state, kind, fields)
+    %{state | turn_lines: state.turn_lines ++ [line]}
+  end
+
+  # A line written to the transcript but not kept with this turn's: a
+  # background result, which joins the lines of the turn that takes it
+  # (ASYNC-5, ASYNC-7). A call that belongs to no session writes none.
+  defp transcript_line(%{session: nil}, _kind, _fields), do: nil
+
+  defp transcript_line(state, kind, fields) do
     line = Session.line(state.id, now() - state.started_at, kind, fields)
     Session.append(state.session, line)
-    %{state | turn_lines: state.turn_lines ++ [line]}
+    line
   end
 
   # A turn is over when the next one starts, whatever ended it — its own end, a

@@ -31,6 +31,9 @@ run in a jail below the server's own priority, as Elia's do.
   with the time it took.
 - **TOOL-8** A tool's output given to the model is truncated to a configured
   size, and the truncation is stated in the text the model receives.
+- **TOOL-9** The deadline of TOOL-5 bounds a tool that answers inside the turn;
+  an asynchronous tool is not bounded by it but by the call's task deadline
+  (`specs/async-conversation.md`, ASYNC-14).
 
 ## Terms
 
@@ -41,6 +44,7 @@ run in a jail below the server's own priority, as Elia's do.
 
 - `:tool_timeout_ms` — the deadline of TOOL-5
 - `:tool_output_limit` — the truncation of TOOL-8
+- `:task_timeout_ms` — the deadline of an asynchronous tool (TOOL-9, ASYNC-14)
 
 ## Out of scope
 
@@ -65,6 +69,7 @@ run in a jail below the server's own priority, as Elia's do.
 
     - `test/voice_assistant/tools_test.exs` (TOOL-1, TOOL-2, TOOL-3, TOOL-5, TOOL-8) — the tools offered to the model are the ones the call's grant covers and no others, the offer is the same for the whole call, a request for a tool that was not offered is answered as unavailable without running it, a tool that runs past its deadline is answered as a timeout, and a tool's output is truncated to the configured size with the truncation stated in what the model receives.
     - `test/voice_assistant/call_test.exs` (TOOL-5) — a tool call that times out is answered to the model as a timeout, the assistant says so in speech, and the turn still ends with a reply.
+- `test/voice_assistant/async_test.exs` (TOOL-9) — an asynchronous tool that runs past `:tool_timeout_ms` is not cut off by it, and answers later.
 - No test: TOOL-4 — that there is no per-call approval is an absence: there is no approval step to assert, and the grant that replaces it is what TOOL-1 to TOOL-3 will cover.
 - No test: TOOL-6 — the jail and the lower priority for a tool that touches the operating system are phase 8 (`specs/plans/build-order.md`), and the first tool touches nothing.
 - No test: TOOL-7 — writing a tool call and its result to the call's transcript is the transcript, which is phase 7 (`specs/conversation.md`, CONV-2).

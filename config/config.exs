@@ -140,7 +140,21 @@ config :voice_assistant, :voice,
   # Where a clause is cut, never how long one may be: no latency is spent here.
   clause_min_chars: 16,
   # The longest silence allowed between two clauses of one reply (LAT-3).
-  clause_gap_ms: 500
+  clause_gap_ms: 500,
+  # The phrases that turn a call's silence mode on (ASYNC-11, ASYNC-12): found
+  # as whole words, case-insensitively, in what the user said or typed. Dutch
+  # and English, since a call is spoken in either.
+  quiet_phrases: [
+    "stil",
+    "stil ff",
+    "wees stil",
+    "hou je stil",
+    "even stil",
+    "stop maar",
+    "quiet",
+    "be quiet",
+    "stay quiet"
+  ]
 
 # Each stage's own budget for LAT-4 is the share its own provider declares,
 # so it travels with the provider a stage is pointed at rather than with the
@@ -171,6 +185,14 @@ config :voice_assistant, :voice,
 # and voices this configuration offers for `:tts` (LAB-7) — and not a key, a
 # secret or anything of the machine's, so a call can be repointed mid-sentence
 # without ending it.
+#
+# Quiet is granted with it (`specs/async-conversation.md`, ASYNC-13): what it
+# authorises is silence mode on the call it is spoken in, which only the user's
+# own next turn lifts — the model can silence a call, never make it talk.
+#
+# A tool that works in the background — Elia — is bounded by the task deadline
+# and not by the turn's (ASYNC-14, TOOL-9): five minutes, since a task Elia is
+# given takes minutes and the call keeps talking while it runs.
 # The sessions on disk (SESS-9): a directory per session under here, holding its
 # transcript and the record of each call (CONV-1, REC-2), and how many turns of a
 # session a request is asked with (CONV-5).
@@ -179,8 +201,9 @@ config :voice_assistant,
   context_limit_turns: 20
 
 config :voice_assistant, :tools,
-  granted: ["clock:read", "elia:operate", "voice:choose"],
+  granted: ["clock:read", "elia:operate", "voice:choose", "voice:quiet"],
   tool_timeout_ms: 30_000,
+  task_timeout_ms: 300_000,
   tool_output_limit: 4_000
 
 # The stage lab (LAB-7): the vendors and models a lab page offers for a stage.

@@ -21,7 +21,13 @@ defmodule VoiceAssistant.Utterance do
   A model that asks for a tool rather than answering does not end the turn: the
   tool the call offered runs — in a process of its own, under this one, with a
   deadline this process holds rather than waits on (TOOL-1, TOOL-3, TOOL-5) —
-  and the reply goes on with its result in the next request (PIPE-9).
+  and the reply goes on with its result in the next request (PIPE-9). A tool
+  that runs in the background is not run here at all: the model is answered at
+  once that it has started, and the call is told to start it under itself, so
+  it outlives this turn (ASYNC-2, ASYNC-3).
+
+  A reply told to be quiet drops the audio it holds and synthesizes nothing
+  more, while the model's turn runs to its end (ASYNC-10).
   """
 
   use GenServer, restart: :temporary
@@ -55,8 +61,12 @@ defmodule VoiceAssistant.Utterance do
   @doc """
   Hands the utterance its turn's final transcript, which is what starts the
   reply (PIPE-3, PIPE-9). A partial hypothesis is never handed over.
+
+  `results` are the background results the call hands this turn, which its
+  request carries in front of the transcript (ASYNC-7).
   """
-  def ask(utterance, transcript), do: GenServer.cast(utterance, {:transcript, transcript})
+  def ask(utterance, transcript, results \\ []),
+    do: GenServer.cast(utterance, {:transcript, transcript, results})
 
   @doc """
   Points this reply's synthesis stage at another voice (VOICE-2).
@@ -67,6 +77,14 @@ defmodule VoiceAssistant.Utterance do
   """
   @spec voice(pid(), keyword()) :: :ok
   def voice(utterance, settings), do: GenServer.cast(utterance, {:voice, settings})
+
+  @doc """
+  Silences this reply (ASYNC-10): the frames it holds are dropped, synthesis is
+  stopped and nothing more of the reply is synthesized. The model's turn goes
+  on — a tool it asked for still runs — and the reply's text is still written.
+  """
+  @spec quiet(pid()) :: :ok
+  def quiet(utterance), do: GenServer.cast(utterance, :quiet)
 
   @impl true
   def init(opts) do
@@ -83,6 +101,9 @@ defmodule VoiceAssistant.Utterance do
       # What the session said before this turn: the call's own history, which
       # every turn of the call is asked with (SESS-10, CONV-7).
       history: Keyword.get(opts, :history, []),
+      # The background results the call handed this turn (ASYNC-7).
+      results: Keyword.get(opts, :results, []),
+      quiet?: Keyword.get(opts, :quiet, false),
       say: Keyword.get(opts, :say),
       voice: Keyword.get(opts, :voice, []),
       llm_settings: Keyword.get(opts, :llm, []),
@@ -129,11 +150,11 @@ defmodule VoiceAssistant.Utterance do
   end
 
   @impl true
-  def handle_cast({:transcript, _transcript}, %{say: say} = state) when say != nil,
+  def handle_cast({:transcript, _transcript, _results}, %{say: say} = state) when say != nil,
     do: {:noreply, state}
 
-  def handle_cast({:transcript, transcript}, state),
-    do: reply(%{state | transcript: transcript}, :reply)
+  def handle_cast({:transcript, transcript, results}, state),
+    do: reply(%{state | transcript: transcript, results: state.results ++ results}, :reply)
 
   # VOICE-2: the stage a reply already has is given the new voice, and a stage it
   # has yet to open opens with it. Nothing else of the reply changes: it goes on
@@ -141,6 +162,26 @@ defmodule VoiceAssistant.Utterance do
   def handle_cast({:voice, settings}, state) do
     if state.tts, do: TTS.set_voice(state.tts, settings[:provider], settings)
     {:noreply, %{state | tts_settings: settings}}
+  end
+
+  # ASYNC-10: what is queued is dropped and synthesis is closed for good, so no
+  # frame of this reply reaches the call any more.
+  def handle_cast(:quiet, state) do
+    stop_stream(state.tts, &TTS.stop/1)
+
+    state = %{
+      state
+      | quiet?: true,
+        tts: nil,
+        frames: :queue.new(),
+        clauses: :queue.new(),
+        speaking?: false,
+        playing?: false,
+        next_at: nil,
+        tts_at: nil
+    }
+
+    reply_return(state)
   end
 
   ## the reply
@@ -172,6 +213,9 @@ defmodule VoiceAssistant.Utterance do
   # voice to say so with (PIPE-7).
   defp open_tts(%{tts: tts} = state) when tts != nil, do: state
 
+  # A quiet reply opens no synthesis (ASYNC-10).
+  defp open_tts(%{quiet?: true} = state), do: state
+
   defp open_tts(state) do
     if :tts in state.stages do
       case TTS.open(state.tts_settings[:provider], self(), state.tts_tag, state.tts_settings) do
@@ -188,7 +232,11 @@ defmodule VoiceAssistant.Utterance do
   # is what the model is asked with when it asked for a tool.
   defp open_model(state) do
     messages =
-      state.messages || Pipeline.messages(state.transcript, state.voice, history: state.history)
+      state.messages ||
+        Pipeline.messages(state.transcript, state.voice,
+          history: state.history,
+          results: state.results
+        )
 
     # REC-9: the messages the model is asked with go to the call, which writes
     # them into the call's record — the prompt a reply was answered from is
@@ -239,6 +287,11 @@ defmodule VoiceAssistant.Utterance do
   # Synthesis, one clause at a time (PIPE-3, PIPE-4). A frame is written as it
   # arrives — it is already framed for the transport — and written at the rate
   # it plays, so a barge-in stops the reply where it is (LAT-2).
+  # A quiet reply's synthesis is closed; anything it still sends is dropped
+  # (ASYNC-10).
+  def handle_info({tag, _event}, %{tts_tag: tag, quiet?: true} = state),
+    do: reply_return(state)
+
   def handle_info({tag, event}, %{tts_tag: tag} = state) do
     state =
       case event do
@@ -346,6 +399,16 @@ defmodule VoiceAssistant.Utterance do
     state = %{state | tool_calls: rest}
 
     case Tools.find(state.tools, call.name) do
+      # ASYNC-2: an asynchronous tool is not run in the turn. The call starts it
+      # under itself (ASYNC-3), and the model is answered at once that it has
+      # started — never with its result, which the call presents later.
+      {:ok, %{async?: true} = tool} ->
+        notify(state, {:task_start, call, tool})
+
+        state
+        |> answer(call, Pipeline.task_started(call), 0)
+        |> next_tool()
+
       {:ok, tool} ->
         start_tool(state, call, tool)
 

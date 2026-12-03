@@ -62,14 +62,52 @@ defmodule VoiceAssistant.Pipeline do
   before this one, as `history/1` reads them out of a transcript — and only the
   last `:context_limit_turns` of it reaches the request: what falls out of the
   window is the system message's digest rather than a silence (CONV-5).
+
+  `:results` are the background results the call hands this turn (ASYNC-7):
+  each is a message of its own, in the order they arrived, between what the
+  session said before and this turn's transcript — which is where they stand in
+  the transcript once the turn is over, so the next request is asked with the
+  same context this one was.
   """
   @spec messages(String.t(), keyword(), keyword()) :: [map()]
   def messages(transcript, settings \\ [], opts \\ []) do
     {history, digest} = trim(Keyword.get(opts, :history, []), limit(settings))
+    results = Enum.map(Keyword.get(opts, :results, []), &%{role: "user", content: &1})
 
     [%{role: "system", content: system(digest, settings)}] ++
-      history ++ [%{role: "user", content: transcript}]
+      history ++ results ++ [%{role: "user", content: transcript}]
   end
+
+  @doc """
+  What the model is told when it called an asynchronous tool (ASYNC-2): the
+  task has started, and its result comes later — never the result itself.
+  """
+  @spec task_started(map()) :: String.t()
+  def task_started(call) do
+    "#{call.name} has started in the background. Its result is not in yet: it " <>
+      "is reported when it arrives. Tell the user briefly that it is under way."
+  end
+
+  @doc """
+  The text a background result is presented with (ASYNC-4, ASYNC-14): which
+  task — the tool and the arguments the model started it with — and what came
+  of it, as the model is handed it and as the transcript keeps it (ASYNC-5).
+  """
+  @spec task_result(String.t(), String.t() | nil, :answered | :failed | :timed_out, term()) ::
+          String.t()
+  def task_result(name, arguments, outcome, detail) do
+    task = "The background task #{name}#{task_arguments(arguments)}"
+
+    case outcome do
+      :answered -> "#{task} answered: #{detail}"
+      :failed -> "#{task} failed: #{inspect(detail)}"
+      :timed_out -> "#{task} timed out after #{detail} ms and was stopped."
+    end
+  end
+
+  defp task_arguments(arguments) when arguments in [nil, "", "{}"], do: ""
+  defp task_arguments(arguments) when is_binary(arguments), do: " with #{arguments}"
+  defp task_arguments(arguments), do: " with #{inspect(arguments)}"
 
   @doc """
   The turns a session's transcript holds, as the messages they were said in
@@ -420,9 +458,17 @@ defmodule VoiceAssistant.Pipeline do
 
   # A turn is a final transcript and what the reply made of it: the lines
   # between one final and the next (CONV-4).
+  #
+  # A background result is a final too (CONV-12), but not one that starts a
+  # turn: it arrived while a turn was going on, or between two, and it is kept
+  # where it arrived — in the turn it fell in, or as the first line of a turn of
+  # its own when there is none (ASYNC-5, ASYNC-7).
   defp turns(lines) do
     {turns, current} =
       Enum.reduce(lines, {[], []}, fn
+        %{"kind" => "final", "input" => "task"} = line, {turns, current} ->
+          {turns, [line | current]}
+
         %{"kind" => "final"} = line, {turns, current} ->
           {flush_turn(turns, current), [line]}
 
@@ -442,6 +488,13 @@ defmodule VoiceAssistant.Pipeline do
   defp turn_messages(lines) do
     {messages, buffer, _held} =
       Enum.reduce(lines, {[], "", nil}, fn
+        # A background result is what the model was handed, where it was handed
+        # it: after what the reply had said so far (ASYNC-7).
+        %{"kind" => "final", "input" => "task", "transcript" => transcript},
+        {messages, buffer, held}
+        when is_binary(transcript) ->
+          {messages ++ said(buffer) ++ [%{role: "user", content: transcript}], "", held}
+
         %{"kind" => "final", "transcript" => transcript}, {messages, "", held}
         when is_binary(transcript) ->
           {messages ++ [%{role: "user", content: transcript}], "", held}

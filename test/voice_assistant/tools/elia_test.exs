@@ -1,12 +1,13 @@
 defmodule VoiceAssistant.Tools.EliaTest do
-  # The tool that reaches Elia (ELIA-1 to ELIA-5, ELIA-7, ELIA-8, ELIA-10,
-  # ELIA-11): what it needs granted, what the model is offered, what it posts and
-  # what it answers, and what it says when Elia refuses. Elia is an in-process
-  # `Plug` in every one of these, so no test reaches the network (HARNESS).
+  # The tool that reaches Elia (ELIA-1 to ELIA-5, ELIA-8, ELIA-10, ELIA-11):
+  # what it needs granted, what the model is offered, what it posts and what it
+  # answers, and what it says when Elia refuses. Elia is an in-process `Plug` in
+  # every one of these, so no test reaches the network (HARNESS).
   #
-  # TOOL-5's deadline and TOOL-8's truncation are the turn's and not this tool's
-  # (ELIA-6, ELIA-9): the coverage of those for a tool is in
-  # `test/voice_assistant/tools_test.exs`, and this tool adds none of its own.
+  # TOOL-8's truncation is the turn's and not this tool's (ELIA-9): its coverage
+  # for a tool is in `test/voice_assistant/tools_test.exs`. The tool is
+  # asynchronous (ASYNC-1), so its deadline is the call's task deadline
+  # (ASYNC-14, TOOL-9), covered in `test/voice_assistant/async_test.exs`.
   use ExUnit.Case, async: true
 
   alias VoiceAssistant.Tools
@@ -117,7 +118,7 @@ defmodule VoiceAssistant.Tools.EliaTest do
     assert {:error, {:unreachable, _reason}} = Elia.run(%{"text" => "hi"}, unreachable)
   end
 
-  test "a request that failed is not retried (ELIA-7)" do
+  test "a request that failed is one request, and is not retried (ELIA-3)" do
     # Elia's own turn carries on whether or not this side hears about it, so a
     # second request would only spend the deadline twice.
     test = self()
@@ -130,5 +131,10 @@ defmodule VoiceAssistant.Tools.EliaTest do
     assert {:error, {:elia, 500}} = Elia.run(%{"text" => "hi"}, settings(plug: plug))
     assert_receive :hit
     refute_receive :hit, 200
+  end
+
+  test "it is asynchronous: its call does not wait inside the turn (ASYNC-1)" do
+    assert Elia.async?()
+    assert [%{async?: true}] = Tools.granted(settings(tools: [Elia]))
   end
 end

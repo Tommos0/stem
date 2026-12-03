@@ -15,14 +15,21 @@ defmodule VoiceAssistant.Tools do
   A tool the model asks for that is not in the offer is answered as unavailable
   and is never run (TOOL-3): the offer is the only place the loop looks a name
   up in, so a name the model invented is not a tool.
+
+  A tool may declare that it does not answer inside the turn (`async?/0`,
+  ASYNC-1): its call starts a background task the call owns, and the model is
+  told at once that it has started (ASYNC-2). That declaration is code, like the
+  rest of what a tool is; the grant is still what authorises it.
   """
 
   @default_timeout_ms 5_000
+  @default_task_timeout_ms 300_000
   @default_output_limit 4_000
 
   @default_tools [
     VoiceAssistant.Tools.Clock,
     VoiceAssistant.Tools.Elia,
+    VoiceAssistant.Tools.Quiet,
     VoiceAssistant.Tools.Voice,
     VoiceAssistant.Tools.Voices
   ]
@@ -31,6 +38,7 @@ defmodule VoiceAssistant.Tools do
     granted: [],
     tools: @default_tools,
     tool_timeout_ms: @default_timeout_ms,
+    task_timeout_ms: @default_task_timeout_ms,
     tool_output_limit: @default_output_limit
   ]
 
@@ -39,7 +47,8 @@ defmodule VoiceAssistant.Tools do
           name: String.t(),
           capability: String.t(),
           schema: map(),
-          module: module()
+          module: module(),
+          async?: boolean()
         }
 
   @doc "The capability a tool needs, which is what the grant is made of (TOOL-1)."
@@ -56,6 +65,14 @@ defmodule VoiceAssistant.Tools do
   """
   @callback run(arguments :: map(), settings :: keyword()) ::
               {:ok, String.t()} | {:error, term()}
+
+  @doc """
+  Whether the tool's call runs in the background rather than inside the turn
+  (ASYNC-1). A tool that does not define it is synchronous.
+  """
+  @callback async?() :: boolean()
+
+  @optional_callbacks async?: 0
 
   @doc """
   The tools' settings: the defaults here, under what is configured, under a
@@ -134,6 +151,14 @@ defmodule VoiceAssistant.Tools do
   @spec timeout_ms(keyword()) :: pos_integer()
   def timeout_ms(settings), do: positive(settings, :tool_timeout_ms, @default_timeout_ms)
 
+  @doc """
+  The deadline of a background task (ASYNC-14): what bounds an asynchronous
+  tool instead of the turn's `timeout_ms/1` (TOOL-9).
+  """
+  @spec task_timeout_ms(keyword()) :: pos_integer()
+  def task_timeout_ms(settings),
+    do: positive(settings, :task_timeout_ms, @default_task_timeout_ms)
+
   @doc "How much of a tool's result the model is given (TOOL-8)."
   @spec output_limit(keyword()) :: pos_integer()
   def output_limit(settings), do: positive(settings, :tool_output_limit, @default_output_limit)
@@ -154,8 +179,15 @@ defmodule VoiceAssistant.Tools do
       name: schema["function"]["name"],
       capability: module.capability(),
       schema: schema,
-      module: module
+      module: module,
+      async?: async?(module)
     }
+  end
+
+  # ASYNC-1: a tool that declares nothing answers inside the turn.
+  defp async?(module) do
+    Code.ensure_loaded(module)
+    function_exported?(module, :async?, 0) and module.async?() == true
   end
 
   defp parse(nil), do: {:ok, %{}}

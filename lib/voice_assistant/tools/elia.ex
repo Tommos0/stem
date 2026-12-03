@@ -11,11 +11,13 @@ defmodule VoiceAssistant.Tools.Elia do
   is getting on, and how it answers what Elia is waiting for.
 
   It is the slow tool LAT-5's filler was written for and never had: Elia's turn
-  is seconds where the clock answers at once, so `:tool_timeout_ms` is set to
-  cover a turn rather than to cut one off, and what bounds the call is still the
-  turn's own deadline (ELIA-6, TOOL-5). A call that fails is neither retried nor
-  queued (ELIA-7): there is no second request, because Elia's turn carries on
-  whether or not this side hears about it.
+  is minutes where the clock answers at once, so it is asynchronous (ASYNC-1).
+  Its call starts a background task the call owns, the model is told at once
+  that Elia is on it, and Elia's reply is presented when the call is free; what
+  bounds it is the call's task deadline, `:task_timeout_ms`, and not the turn's
+  (ASYNC-14, TOOL-9). A request that fails is not retried: there is no second
+  request, because Elia's turn carries on whether or not this side hears about
+  it.
 
   What it can reach is Elia and nothing else — one route, one request, and no
   shell, no file and no jail of its own. What Elia then does is Elia's business,
@@ -31,6 +33,11 @@ defmodule VoiceAssistant.Tools.Elia do
   @impl true
   def capability, do: "elia:operate"
 
+  # ASYNC-1: Elia's turn outlasts any turn of a call, so its call runs in the
+  # background and its reply is presented when it comes.
+  @impl true
+  def async?, do: true
+
   @impl true
   def schema do
     %{
@@ -39,7 +46,9 @@ defmodule VoiceAssistant.Tools.Elia do
         "name" => "ask_elia",
         "description" =>
           "Ask Elia, the coding agent on this machine, to do something or to say " <>
-            "how it is getting on, and get Elia's answer back. Say what you want " <>
+            "how it is getting on. Elia works in the background: this answers at once " <>
+            "that Elia is on it, and Elia's answer comes later as a background " <>
+            "result. Say what you want " <>
             "in plain language, the way you would say it out loud. Ask again with " <>
             "the same tool to hear how a task is going, and to answer Elia when " <>
             "it is waiting for you.",
@@ -73,8 +82,8 @@ defmodule VoiceAssistant.Tools.Elia do
     end
   end
 
-  # One request, and no second one: `retry: false` is ELIA-7, since Elia's own
-  # turn carries on regardless and a retry would spend the turn's deadline twice.
+  # One request, and no second one (ELIA-3): `retry: false`, since Elia's own
+  # turn carries on regardless and a retry would spend the deadline twice.
   #
   # No proxy, as for a stage that reaches a service on this machine (PIPER-7):
   # the environment's proxy is not what reaches Elia, and an install behind one

@@ -219,6 +219,56 @@ defmodule VoiceAssistant.PipelineTest do
     assert List.last(rest) == %{role: "user", content: "this turn"}
   end
 
+  # ASYNC-7: the background results a turn is handed stand between what the
+  # session said and this turn's transcript, one message each, oldest first.
+  test "a turn's request carries the results it was handed in front of its transcript (ASYNC-7)" do
+    messages =
+      Pipeline.messages("what did you find", [],
+        history: Pipeline.history(session_lines()),
+        results: ["first result", "second result"]
+      )
+
+    assert Enum.take(messages, -3) == [
+             %{role: "user", content: "first result"},
+             %{role: "user", content: "second result"},
+             %{role: "user", content: "what did you find"}
+           ]
+
+    # A turn handed nothing is asked as it always was.
+    assert Pipeline.messages("x", [], results: []) == Pipeline.messages("x", [])
+  end
+
+  # ASYNC-7, CONV-12: a background result read back is what the model was
+  # handed, where it was handed it — it does not start a turn and split the
+  # reply it arrived in — and finals written before `input` existed read as they
+  # always did.
+  test "a task final reads back as the result the model was handed (ASYNC-7, CONV-12)" do
+    lines = [
+      Session.line("call-1", 1, "final", %{transcript: "ask Elia"}),
+      Session.line("call-1", 2, "reply", %{text: "On it."}),
+      Session.line("call-1", 3, "final", %{
+        transcript: "The background task ask_elia answered: done",
+        input: "task",
+        name: "ask_elia",
+        outcome: "answered"
+      }),
+      Session.line("call-1", 4, "reply", %{text: "Elia is done."}),
+      Session.line("call-1", 5, "final", %{transcript: "thanks"})
+    ]
+
+    assert Pipeline.history(lines) == [
+             %{role: "user", content: "ask Elia"},
+             %{role: "assistant", content: "On it."},
+             %{role: "user", content: "The background task ask_elia answered: done"},
+             %{role: "assistant", content: "Elia is done."},
+             %{role: "user", content: "thanks"}
+           ]
+
+    # A result first in a transcript is a turn of its own.
+    assert [%{role: "user", content: "The background task" <> _} | _] =
+             Pipeline.history(Enum.drop(lines, 2))
+  end
+
   # CONV-5: what falls out of the window is the system message's digest rather
   # than a silence.
   test "the context is trimmed oldest-first, and the rest is digested (CONV-5)" do
