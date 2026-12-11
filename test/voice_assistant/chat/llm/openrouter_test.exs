@@ -62,6 +62,34 @@ defmodule VoiceAssistant.Chat.LLM.OpenRouterTest do
     assert_receive {^tag, {:done, :stop}}, 500
   end
 
+  # PROV-16: what the model reasoned before it answered is a delta's own field,
+  # and it is an event of its own — beside the reply's pieces and never among
+  # them, since nothing of it is spoken.
+  test "a delta's reasoning is emitted beside the reply (PROV-16)", %{tag: tag} do
+    body =
+      "data: " <>
+        reasoning_chunk("the tower is 330 m") <>
+        "\n\ndata: " <> chunk("330 m.") <> "\n\ndata: [DONE]\n\n"
+
+    open(tag, plug: stream_plug(pieces(body, 11)))
+
+    assert_receive {^tag, {:reasoning, "the tower is 330 m"}}, 500
+    assert_receive {^tag, {:delta, "330 m."}}, 500
+    assert_receive {^tag, {:done, :stop}}, 500
+  end
+
+  # PROV-16: a model that thinks silently is a stream with no reasoning in it, and
+  # the stage emits none rather than an empty piece.
+  test "a stream with no reasoning emits none (PROV-16)", %{tag: tag} do
+    body = "data: " <> chunk("Hello") <> "\n\ndata: [DONE]\n\n"
+
+    open(tag, plug: stream_plug(pieces(body, 7)))
+
+    assert_receive {^tag, {:delta, "Hello"}}, 500
+    assert_receive {^tag, {:done, :stop}}, 500
+    refute_received {^tag, {:reasoning, _}}
+  end
+
   test "a recorded stream parses into the same events however it is chunked (HARNESS-7)",
        %{tag: tag} do
     body = File.read!("test/voice_assistant/chat/llm/openrouter_stream.sse")
@@ -142,6 +170,19 @@ defmodule VoiceAssistant.Chat.LLM.OpenRouterTest do
       "object" => "chat.completion.chunk",
       "model" => @model,
       "choices" => [%{"index" => 0, "delta" => %{"content" => content}, "finish_reason" => nil}]
+    })
+  end
+
+  # A delta carrying the model's reasoning rather than the reply it gives
+  # (PROV-16): the vendor's own `reasoning` field, which is not content.
+  defp reasoning_chunk(reasoning) do
+    Jason.encode!(%{
+      "id" => "gen-1",
+      "object" => "chat.completion.chunk",
+      "model" => @model,
+      "choices" => [
+        %{"index" => 0, "delta" => %{"reasoning" => reasoning}, "finish_reason" => nil}
+      ]
     })
   end
 

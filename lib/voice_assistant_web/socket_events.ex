@@ -38,6 +38,11 @@ defmodule VoiceAssistantWeb.SocketEvents do
   # it to the conversation, where no log line goes.
   def encode({:reply, %{text: text}}), do: %{type: "reply", text: text}
 
+  # The model's reasoning for the turn it is in, a piece at a time (XPORT-19,
+  # VIEW-2): the page shows it in that turn's reasoning block and never in the
+  # reply's text.
+  def encode({:reasoning, %{text: text}}), do: %{type: "reasoning", text: text}
+
   def encode({:tool, %{name: name, arguments: arguments}}),
     do: %{type: "tool", name: name, arguments: arguments}
 

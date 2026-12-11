@@ -272,6 +272,9 @@ defmodule VoiceAssistant.Call do
       # call is in: what the next turn's context is built from (CONV-4, CONV-7).
       history: history,
       turn_lines: [],
+      # What the model reasoned in this turn and has not been written yet
+      # (CONV-13, REC-15): gathered as it arrives and written once as a line.
+      reasoning: "",
       # The call's record, and where its audio is in it (REC-2, REC-4, REC-7):
       # the bytes written in each direction, where the utterance's own audio
       # begins in the input, and where the turn's audio begins in the output.
@@ -584,6 +587,10 @@ defmodule VoiceAssistant.Call do
       end_task(task)
       Process.exit(task.pid, :kill)
     end)
+
+    # CONV-13: a call that ends while the model is still thinking keeps what it
+    # thought, as the line of the turn it was in.
+    flush_reasoning(state)
 
     # MON-13: an event this call did not present — silence mode on, or the call
     # ending first — is kept for the next call in the session rather than lost.
@@ -1334,7 +1341,16 @@ defmodule VoiceAssistant.Call do
     })
   end
 
+  # VIEW-2, PROV-16: what the model thought is the page's reasoning block for
+  # this turn, piece by piece, and it is gathered for the one line the session
+  # keeps (CONV-13). It is never the reply, so nothing of it is spoken (PIPE-11).
+  defp reply(state, {:reasoning, text}) do
+    notify(state, {:reasoning, %{text: text}})
+    %{state | reasoning: state.reasoning <> text}
+  end
+
   defp reply(state, {:delta, text}) do
+    state = flush_reasoning(state)
     notify(state, {:reply, %{text: text}})
     figures = stage_figures(:llm, state) |> Map.merge(characters(text))
     log(state, "llm", "reply", inspect(text), figures)
@@ -1364,6 +1380,7 @@ defmodule VoiceAssistant.Call do
   end
 
   defp reply(state, {:tool_call, call}) do
+    state = flush_reasoning(state)
     notify(state, {:tool, %{name: call.name, arguments: call.arguments}})
     figures = stage_figures(:llm, state) |> Map.merge(%{name: call.name})
 
@@ -1407,6 +1424,7 @@ defmodule VoiceAssistant.Call do
   end
 
   defp reply(state, {:error, reason}) do
+    state = flush_reasoning(state)
     notify(state, {:error, reason})
 
     state
@@ -1418,7 +1436,7 @@ defmodule VoiceAssistant.Call do
   # call starts it, under itself.
   defp reply(state, {:task_start, call, tool}), do: start_task(state, call, tool)
 
-  defp reply(state, {:done, _reason}), do: state
+  defp reply(state, {:done, _reason}), do: flush_reasoning(state)
   defp reply(state, _event), do: state
 
   # What the speech-to-text stage's final request took: from asking to the
@@ -1531,7 +1549,30 @@ defmodule VoiceAssistant.Call do
   # barge-in, the call (SESS-3) — and its lines are then the context the turns
   # after it are asked with (CONV-4, CONV-7).
   defp close_turn(state) do
+    state = flush_reasoning(state)
     %{state | history: state.history ++ Pipeline.history(state.turn_lines), turn_lines: []}
+  end
+
+  # CONV-13, REC-15: the reasoning of a turn, written once: the transcript's one
+  # line with its text, and the record's own line. It is written when the
+  # reasoning is over — the reply's first text, a tool asked for, the end of the
+  # stream, or the end of the turn — and a turn in which the model reasoned
+  # nothing writes no line at all.
+  defp flush_reasoning(%{reasoning: ""} = state), do: state
+
+  defp flush_reasoning(state) do
+    text = state.reasoning
+    characters = String.length(text)
+
+    state
+    |> Map.put(:reasoning, "")
+    |> write("reasoning", %{text: text, characters: characters})
+    |> record(%{
+      source: "llm",
+      kind: "reasoning",
+      text: text,
+      figures: stage_figures(:llm, state) |> Map.merge(%{characters: characters})
+    })
   end
 
   # The stages a call runs, with the provider, the model and — for synthesis —

@@ -152,6 +152,17 @@ defmodule VoiceAssistantWeb.CallSocketTest do
     assert %{"type" => "reply", "text" => "Hello the"} = Jason.decode!(reply)
   end
 
+  # XPORT-19, VIEW-2: the model's reasoning goes to the page as a control message
+  # of its own — the turn's reasoning block — and never as the reply's text.
+  test "a piece of the model's reasoning goes back as a control frame (XPORT-19)" do
+    {:ok, state} = CallSocket.init(%{})
+
+    assert {:push, {:text, thought}, ^state} =
+             CallSocket.handle_info({:voice, {:reasoning, %{text: "the tower is 330 m"}}}, state)
+
+    assert %{"type" => "reasoning", "text" => "the tower is 330 m"} = Jason.decode!(thought)
+  end
+
   # XPORT-4: a tool call the model asked for goes back as a control frame of its
   # own, for the page and for the tool loop that answers it.
   test "a tool call goes back as a control frame (XPORT-4)" do

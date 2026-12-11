@@ -22,7 +22,8 @@ export function mountCall() {
   const levelEl = document.getElementById("call-level")
   const timingEl = document.getElementById("call-timing")
   const transcriptEl = document.getElementById("call-transcript")
-  const logEl = document.getElementById("call-log")
+  const liveEl = document.getElementById("call-live")
+  const foldAllEl = document.getElementById("call-fold-all")
   const textForm = document.getElementById("call-form")
   const textInput = document.getElementById("call-text")
 
@@ -51,75 +52,203 @@ export function mountCall() {
         "badge-ghost")
   }
 
-  // The conversation pane (LOG-7): the user's turns and the assistant's reply,
-  // and nothing else. A turn is one line, rewritten as it grows — a hypothesis
-  // while you speak, the reply as its deltas arrive — and closed when the next
-  // turn starts. No log line goes here: the call's own log has its own pane
-  // below (LOG-5), and the page's notices are not the conversation either.
-  let turns = []
+  // The conversation as the page shows it (specs/conversation-view.md): a block
+  // per turn, in the order the turns happened (VIEW-1), with the model's
+  // reasoning folded under the reply it belongs to (VIEW-2) and the call's own
+  // lines folded under the turn they happened in (VIEW-3). What a call did
+  // before its first turn and after its last is the call's own block above and
+  // below them (VIEW-4), and the page keeps at most LOG_LINES lines of it
+  // (VIEW-11).
+  const LOG_LINES = Number(transcriptEl?.dataset.lines) || 500
+
+  const node = (tag, className, text) => {
+    const el = document.createElement(tag)
+    if (className) el.className = className
+    if (text != null) el.textContent = text
+    return el
+  }
+
+  // A block of the call's own lines: what it is, how many it holds, and the
+  // lines themselves, newest last, opened on the newest (VIEW-5, VIEW-7).
+  const eventBlock = (label) => {
+    const section = node("section", "rounded-box bg-base-300 px-3 py-2")
+    const details = node("details", "rounded-box bg-base-200 px-2 py-1")
+    details.dataset.block = "events"
+    details.open = foldAll
+    const summary = node("summary", "cursor-pointer text-xs font-semibold tracking-tight text-base-content/50")
+    const list = node("ol", "mt-2 space-y-1")
+    details.append(summary, list)
+    section.append(details)
+    details.addEventListener("toggle", () => {
+      if (!details.open) return
+      const newest = list.lastElementChild
+      if (newest && newest.scrollIntoView) newest.scrollIntoView({block: "nearest"})
+    })
+    const block = {section, details, summary, list, title: label}
+    labelEvents(block)
+    return block
+  }
+
+  const labelEvents = (block) => {
+    block.summary.textContent = `${block.title} · ${block.list.children.length}`
+  }
+
+  // One line of the call (VIEW-3): when it happened, its source, its kind and
+  // what it said, as the server sent it (LOG-2, LOG-8, LOG-9).
+  const eventLine = (message) => {
+    const line = node("li", "font-mono text-[11px] leading-5 text-base-content/60")
+    line.append(
+      node("span", "text-base-content/40", message.at == null ? "" : `+${elapsed(message.at)} `),
+      node("span", "badge badge-ghost badge-xs", message.source || ""),
+      node("span", "text-base-content/50", message.kind || ""),
+      document.createTextNode(` ${message.text || ""}`),
+    )
+    return line
+  }
+
+  const elapsed = (ms) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`)
+
+  // The lines this call has shown, oldest first, so the page can drop the ones
+  // over its limit rather than grow without bound (VIEW-11).
+  let shown = []
+  let before = null
+  let ended = null
+
+  const addEvent = (block, message) => {
+    const line = eventLine(message)
+    block.list.append(line)
+    block.section.classList.remove("hidden")
+    shown.push({block, line})
+    while (shown.length > LOG_LINES) {
+      const oldest = shown.shift()
+      oldest.line.remove()
+      labelEvents(oldest.block)
+    }
+    labelEvents(block)
+  }
+
+  // VIEW-4: the call's own lines, above its first turn and below its last.
+  const callBlock = (label) => {
+    const block = eventBlock(label)
+    block.section.classList.add("hidden")
+    return block
+  }
+
+  const beforeBlock = () => {
+    if (!before) {
+      before = callBlock("call start")
+      if (liveEl) liveEl.prepend(before.section)
+    }
+    return before
+  }
+
+  // A notice of the page's own — the microphone it could not open, the socket
+  // that closed — which is neither a turn's text (LOG-7) nor an event of the
+  // call's: it is the page's, in a block of its own (VIEW-12).
+  const notice = (text) => {
+    if (!liveEl) return
+    const block = callBlock("page")
+    block.list.append(node("li", "font-mono text-[11px] leading-5 text-base-content/60", text))
+    block.section.classList.remove("hidden")
+    labelEvents(block)
+    liveEl.append(block.section)
+  }
+
+  // A turn: what was said, the reply it was answered with, and the two folded
+  // blocks under it — the model's reasoning (VIEW-2) and the call's lines while
+  // this was the turn (VIEW-3).
+  const turnBlock = () => {
+    const section = node("section", "rounded-box bg-base-300 px-3 py-2")
+    section.dataset.turn = "1"
+
+    const said = node("p", "whitespace-pre-wrap")
+    const text = node("span")
+    said.append(node("span", "text-base-content/40", "you: "), text)
+
+    const answer = node("p", "mt-1 whitespace-pre-wrap hidden")
+    const reply = node("span")
+    answer.append(node("span", "text-base-content/40", "assistant: "), reply)
+
+    const reasoning = node("details", "mt-2 rounded-box bg-base-200 px-2 py-1 hidden")
+    reasoning.dataset.block = "reasoning"
+    reasoning.open = foldAll
+    const reasoningSummary = node("summary", "cursor-pointer text-xs font-semibold tracking-tight text-base-content/50")
+    const reasoningText = node("p", "mt-2 whitespace-pre-wrap text-xs leading-5 text-base-content/60")
+    reasoning.append(reasoningSummary, reasoningText)
+
+    const events = callBlock("events")
+    section.append(said, answer, reasoning, events.section)
+    return {section, text, answer, reply, reasoning, reasoningSummary, reasoningText, events}
+  }
+
+  let turns = 0
   let openTurn = null
 
-  const renderTurns = () => {
-    if (!transcriptEl) return
-    const lines = turns.map((turn) => `${turn.who}: ${turn.text}`)
-    if (openTurn) lines.push(`${openTurn.who}: ${openTurn.text}`)
-    transcriptEl.textContent = lines.join("\n")
+  const startTurn = () => {
+    openTurn = turnBlock()
+    if (liveEl) liveEl.append(openTurn.section)
+    turns++
+    return openTurn
   }
 
-  const showTurn = (who, text) => {
-    if (openTurn && openTurn.who === who) {
-      openTurn.text = text
-    } else {
-      if (openTurn) turns.push(openTurn)
-      openTurn = {who, text}
-    }
-    renderTurns()
+  // The turn a message belongs to: an utterance joins the turn being said, and
+  // a new one begins once that turn has been answered.
+  const saidTurn = () => {
+    if (openTurn && openTurn.reply.textContent === "") return openTurn
+    return startTurn()
   }
 
-  // The reply arrives a delta at a time, so its line grows as it is written.
-  const growTurn = (who, text) => {
-    if (openTurn && openTurn.who === who) openTurn.text += text
-    else showTurn(who, text)
-    renderTurns()
+  const showTurn = (text) => {
+    saidTurn().text.textContent = text
   }
 
-  const closeTurn = () => {
-    if (openTurn) turns.push(openTurn)
-    openTurn = null
-    renderTurns()
+  const growReply = (text) => {
+    const turn = openTurn || startTurn()
+    turn.answer.classList.remove("hidden")
+    turn.reply.textContent += text
   }
 
-  const clearTurns = () => {
-    turns = []
-    openTurn = null
-    renderTurns()
+  const growReasoning = (text) => {
+    const turn = openTurn || startTurn()
+    turn.reasoning.classList.remove("hidden")
+    turn.reasoningText.textContent += text
+    turn.reasoningSummary.textContent = `reasoning · ${turn.reasoningText.textContent.length} characters`
   }
 
-  // The call's own log, as the server sends it (LOG-5, LOG-6): one line per
-  // event, newest last and scrolled to, and the pane keeps only the most recent
-  // LOG_LINES lines so a long call does not grow the page without bound.
-  const LOG_LINES = Number(logEl?.dataset.lines) || 500
-  let logLines = []
-
+  // LOG-5, VIEW-3: a line of the call goes under the turn it happened in, and
+  // to the call's own block before its first turn and from its end (VIEW-4).
   const appendLog = (message) => {
-    if (!logEl) return
-    const line =
-      message.at === null
-        ? `     ${message.kind}  ${message.text}`
-        : `${message.at} ms  ${message.kind}  ${message.text}`
-    logLines.push(line)
-    if (logLines.length > LOG_LINES) logLines = logLines.slice(-LOG_LINES)
-    logEl.textContent = logLines.join("\n")
-    logEl.scrollTop = logEl.scrollHeight
+    if (!liveEl) return
+    if (!ended && message.kind === "call_end") {
+      ended = callBlock("call end")
+      liveEl.append(ended.section)
+    }
+    addEvent(ended || (openTurn ? openTurn.events : beforeBlock()), message)
   }
 
-  // A notice from the page itself — the microphone it could not open, the
-  // socket that closed — which is neither the conversation (LOG-7) nor an event
-  // of the call's. It goes to the log pane, marked as the page's own, and never
-  // to the conversation.
-  const notice = (text) => {
-    appendLog({at: null, kind: "page", text})
+  const clearConversation = () => {
+    turns = 0
+    openTurn = null
+    shown = []
+    before = null
+    ended = null
+    if (liveEl) liveEl.replaceChildren()
   }
+
+  // VIEW-6: one switch opens every folded block at once, and closes them again.
+  let foldAll = false
+
+  const setFolds = (open) => {
+    foldAll = open
+    for (const details of transcriptEl ? transcriptEl.querySelectorAll("details") : []) {
+      details.open = open
+    }
+    if (!foldAllEl) return
+    foldAllEl.textContent = open ? "Close all details" : "Open all details"
+    foldAllEl.setAttribute("aria-expanded", String(open))
+  }
+
+  foldAllEl?.addEventListener("click", () => setFolds(!foldAll))
 
   // The thread of frames is dropped when the reply is stopped — a barge-in
   // (TURN-4), the page's own stop — and not when a turn ends (XPORT-10): what
@@ -218,17 +347,19 @@ export function mountCall() {
         break
       case "interrupted":
         stopPlayback()
-        closeTurn()
+        openTurn = null
         break
       case "partial":
-        showTurn("you", message.transcript ? `${message.transcript}…` : "…")
+        showTurn(message.transcript ? `${message.transcript}…` : "…")
         break
       case "final":
-        showTurn("you", message.transcript || "(speaking)")
-        closeTurn()
+        showTurn(message.transcript || "(speaking)")
         break
       case "reply":
-        growTurn("assistant", message.text)
+        growReply(message.text)
+        break
+      case "reasoning":
+        growReasoning(message.text)
         break
       case "timing":
         timingEl.textContent =
@@ -252,9 +383,7 @@ export function mountCall() {
   const connect = () => {
     if (ws && ws.readyState <= WebSocket.OPEN) return
 
-    clearTurns()
-    logLines = []
-    if (logEl) logEl.textContent = ""
+    clearConversation()
 
     const protocol = location.protocol === "https:" ? "wss:" : "ws:"
     ws = new WebSocket(`${protocol}//${location.host}/call`)
@@ -299,8 +428,7 @@ export function mountCall() {
     // The socket first: a new one is a new call and an empty pane, so the
     // message is shown after it rather than wiped with the call before it.
     connect()
-    showTurn("you", text)
-    closeTurn()
+    showTurn(text)
     send({type: "text", text})
   }
 

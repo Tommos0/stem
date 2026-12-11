@@ -275,6 +275,7 @@ defmodule VoiceAssistant.Utterance do
     state =
       case event do
         {:delta, text} -> delta(state, text)
+        {:reasoning, text} -> reasoning(state, text)
         {:tool_call, call} -> tool_call(state, call)
         {:done, reason} -> model_done(state, reason)
         {:error, reason} -> fail(state, reason)
@@ -351,6 +352,14 @@ defmodule VoiceAssistant.Utterance do
       |> Enum.reduce(%{state | text: text, tail: tail}, &clause(&2, &1))
       |> Map.put(:spoken, binary_part(text, 0, byte_size(text) - byte_size(tail)))
 
+    state
+  end
+
+  # PIPE-11: what the model reasoned is not the reply — it is not cut into a
+  # clause and nothing is synthesized for it — so it is handed to the call as it
+  # arrives and the turn's text is left as it was (PROV-16).
+  defp reasoning(state, text) do
+    notify(state, {:reasoning, text})
     state
   end
 

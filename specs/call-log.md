@@ -33,13 +33,14 @@ reading it (LOG-8, LOG-9).
   them.
 - **LOG-4** A log line reaches the socket as a control message, and nothing on
   the audio path waits on it (LAT-1, LAT-2).
-- **LOG-5** The call page shows the log in a pane of its own, one line per
-  event, newest last, scrolled to the newest line.
+- **LOG-5** The call page shows the log's lines as they arrive, one line per
+  event, newest last (`specs/conversation-view.md`, VIEW-3).
 - **LOG-6** The page keeps at most `:call_log_lines` lines and drops the oldest,
   so a long call's page does not grow without bound.
-- **LOG-7** The transcript pane holds the conversation and nothing else — the
-  user's transcript and the assistant's reply — and a log line never arrives
-  there.
+- **LOG-7** What was said holds the conversation and nothing else — the user's
+  transcript and the assistant's reply — and a log line is never mixed into it:
+  a turn's lines are shown in that turn's own block (`specs/conversation-view.md`,
+  VIEW-3).
 - **LOG-8** A log line carries the source of the event it records: the
   detector, speech to text, the model, the voice or the call. The raw input is
   not a source a line has: an entry is an event of the call, and the frames the
@@ -92,6 +93,7 @@ the page.
 - `test/voice_assistant_web/call_socket_test.exs` (LOG-2, LOG-4) — a line reaches
   the client as a JSON text frame with its kind, its time and its text.
 - `test/voice_assistant_web/controllers/page_controller_test.exs` (LOG-5, LOG-7) —
-  the page carries a log pane of its own beside the transcript pane.
+  the page shows a turn's lines in that turn's own block, and the reply's text
+  holds no line of them (`specs/conversation-view.md`, VIEW-3, VIEW-8).
 - No test: LOG-6 — keeping the last `:call_log_lines` lines and scrolling to the
   newest is the browser's, and nothing here runs a browser.

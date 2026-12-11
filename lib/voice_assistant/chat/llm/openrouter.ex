@@ -6,8 +6,10 @@ defmodule VoiceAssistant.Chat.LLM.OpenRouter do
   The request is one `POST` to `/chat/completions` with `"stream": true`, and
   the answer is server-sent events: one chat completion chunk per `data:` line,
   ended by `data: [DONE]`. Each chunk's `choices[0].delta.content` is a piece of
-  the reply and is emitted as it arrives; a delta's `tool_calls` are accumulated
-  into a whole call and emitted when the call is complete; and the chunk's
+  the reply and is emitted as it arrives; a delta's `reasoning` is what the model
+  thought before it answered, and is emitted as `{:reasoning, text}` rather than
+  spoken (PROV-16); a delta's `tool_calls` are accumulated into a whole call and
+  emitted when the call is complete; and the chunk's
   `finish_reason` is the stop reason the stream ends with (PROV-4).
 
   The key is the stage's own (`:llm`), and a stage without one fails with a
@@ -229,6 +231,11 @@ defmodule VoiceAssistant.Chat.LLM.OpenRouter do
       text -> emit.({:delta, text})
     end
 
+    case reasoning(choice["delta"]) do
+      nil -> :ok
+      thought -> emit.({:reasoning, thought})
+    end
+
     tool_calls(state, choice["delta"], emit)
   end
 
@@ -238,6 +245,14 @@ defmodule VoiceAssistant.Chat.LLM.OpenRouter do
   # is not something to speak.
   defp text(%{"content" => content}) when is_binary(content) and content != "", do: content
   defp text(_delta), do: nil
+
+  # A delta's `reasoning` is the model thinking out loud: it is the vendor's own
+  # field for it, it is not something to speak, and a stream whose model thinks
+  # silently carries none (PROV-16).
+  defp reasoning(%{"reasoning" => reasoning}) when is_binary(reasoning) and reasoning != "",
+    do: reasoning
+
+  defp reasoning(_delta), do: nil
 
   defp tool_calls(state, %{"tool_calls" => calls}, emit) when is_list(calls) do
     Enum.reduce_while(calls, {:ok, state}, fn call, {:ok, state} ->

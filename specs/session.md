@@ -48,8 +48,7 @@ crashes is dead, and says so in its transcript.
 - **SESS-11** A call started for no session begins one, and the session it began
   is the one the call answers with.
 - **SESS-12** The main page shows the session last used, with the call page's
-  transcript, log and microphone, and a call started there continues that
-  session.
+  conversation and microphone, and a call started there continues that session.
 - **SESS-13** The main page lists the sessions, newest first by last use, and a
   session is continued from the list.
 - **SESS-14** A session is named by the first transcript in it that the user
@@ -72,8 +71,8 @@ crashes is dead, and says so in its transcript.
   the call panel, with no heading and no introductory paragraph above it.
 
 - **SESS-20** The call panel puts the microphone control first and the text box
-  directly under it, above what the session has already said, the transcript and
-  the log.
+  directly under it, above the conversation, which holds what the session has
+  already said (`specs/conversation-view.md`, VIEW-9).
 
 ## Terms
 

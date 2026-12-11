@@ -867,6 +867,72 @@ defmodule VoiceAssistant.CallTest do
     assert_receive {:voice, {:log, %{kind: "timing"}}}, 5_000
   end
 
+  # PROV-16, VIEW-2, PIPE-11, CONV-13, REC-15: what the model reasons is the
+  # page's own message for the turn and the session's own line — one line of the
+  # transcript and one of the call's record — while it is never the reply: no
+  # clause is cut from it and nothing of it is spoken.
+  test "the model's reasoning reaches the page and the session, and is never spoken (PROV-16, VIEW-2, PIPE-11, CONV-13, REC-15)" do
+    session = Session.begin()
+
+    {id, _pid} =
+      start_call(
+        session: session,
+        llm: [reasoning: ["the tower is 330", " m"], deltas: ["It is 330 m."]],
+        tts: [audio: TestAudio.tone(200)]
+      )
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    # VIEW-2: the reasoning reaches the page piece by piece, as the model thinks
+    # it, and the reply it gives is a message of its own.
+    assert_receive {:voice, {:reasoning, %{text: "the tower is 330"}}}, 2_000
+    assert_receive {:voice, {:reasoning, %{text: " m"}}}, 2_000
+    assert_receive {:voice, {:reply, %{text: "It is 330 m."}}}, 2_000
+
+    # PIPE-11: the reply's own words are the only clause cut and the only one
+    # spoken, so nothing the model thought is heard.
+    assert_receive {:voice, {:log, %{kind: "clause", text: ~s("It is 330 m.")}}}, 3_000
+    refute_receive {:voice, {:log, %{kind: "clause", text: "the tower" <> _}}}, 300
+
+    # CONV-13: one line of the turn, holding what the model thought, written
+    # before the reply's own lines and never part of what it is asked next
+    # (CONV-4).
+    lines = await_lines(session)
+    kinds = Enum.map(lines, & &1["kind"])
+    reasoning_at = Enum.find_index(kinds, &(&1 == "reasoning"))
+    assert reasoning_at, "the transcript holds no reasoning line: #{inspect(lines)}"
+    assert reasoning_at < Enum.find_index(kinds, &(&1 == "reply"))
+
+    assert Enum.find(lines, &(&1["kind"] == "reasoning"))["text"] == "the tower is 330 m"
+
+    # REC-15: and the call's record keeps it, as the line of the event it was.
+    recorded =
+      await_record(session, id, fn recorded ->
+        Enum.any?(recorded, &(&1["kind"] == "reasoning"))
+      end)
+
+    assert Enum.find(recorded, &(&1["kind"] == "reasoning"))["text"] == "the tower is 330 m"
+  end
+
+  # CONV-4, CONV-13: a model that thinks silently writes no reasoning line, and
+  # the transcript of its turn is what it always was.
+  test "a turn with no reasoning writes no reasoning line (CONV-13)" do
+    session = Session.begin()
+
+    {id, _pid} =
+      start_call(session: session, llm: [deltas: ["a reply"]], tts: [audio: TestAudio.tone(200)])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:reply, %{text: "a reply"}}}, 2_000
+
+    lines = await_lines(session)
+    assert Enum.any?(lines, &(&1["kind"] == "reply"))
+    refute Enum.any?(lines, &(&1["kind"] == "reasoning"))
+  end
+
   # PIPE-4: the first clause is spoken while the rest of the reply is still
   # being written — here with a model that never finishes writing it, so the
   # audio cannot have waited for the stream to end.
@@ -1697,6 +1763,19 @@ defmodule VoiceAssistant.CallTest do
       {:voice, _other} -> drain_audio(frames)
     after
       200 -> frames |> Enum.reverse() |> IO.iodata_to_binary()
+    end
+  end
+
+  # The transcript's lines, waited for: the turn's lines are written as the call
+  # produces them, so a test reads them once the reply is over rather than the
+  # moment it arrived.
+  defp await_lines(session, tries \\ 200) do
+    lines = Session.read(session)
+
+    cond do
+      Enum.any?(lines, &(&1["kind"] == "reply")) -> lines
+      tries == 0 -> lines
+      true -> Process.sleep(5) && await_lines(session, tries - 1)
     end
   end
 

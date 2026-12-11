@@ -6,6 +6,10 @@ defmodule VoiceAssistant.FakeLLM do
   # — the failure modes a vendor has, without a network (HARNESS-5).
   #
   # - `:deltas` — the pieces of the reply, in order (default `["a reply"]`)
+  # - `:reasoning` — what the model reasoned before it answered, in pieces, sent
+  #   as `{:reasoning, text}` before the reply's own deltas (PROV-16)
+  # - `:then_reasoning` — the same for the request that comes back with a tool's
+  #   result
   # - `:tool_call` — a call emitted after the deltas, in the provider's own shape
   # - `:then_deltas` — what the model writes in the request that comes back with
   #   a tool's result, which is where a turn that ran a tool gets its reply
@@ -83,8 +87,12 @@ defmodule VoiceAssistant.FakeLLM do
     if answered?(messages) do
       # The request that comes back with a tool's result: the model writes the
       # reply it gives once it has the result, and asks for nothing more.
+      reasoning(Keyword.get(settings, :then_reasoning, []), emit)
+
       deltas(Keyword.get(settings, :then_deltas, Keyword.get(settings, :deltas, [])), emit)
     else
+      reasoning(Keyword.get(settings, :reasoning, []), emit)
+
       deltas(Keyword.get(settings, :deltas, []), emit)
 
       case Keyword.get(settings, :tool_call) do
@@ -101,6 +109,8 @@ defmodule VoiceAssistant.FakeLLM do
   end
 
   defp deltas(deltas, emit), do: Enum.each(deltas, &emit.({:delta, &1}))
+
+  defp reasoning(pieces, emit), do: Enum.each(pieces, &emit.({:reasoning, &1}))
 
   # A request that carries a tool result is one the model has already asked in,
   # so it answers rather than asking the same thing again: a turn that ran a

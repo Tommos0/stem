@@ -10,7 +10,9 @@ defmodule VoiceAssistant.Chat.LLM do
   it and this module never guesses a schema; and the end, either
   `{:done, stop_reason}` with the vendor's own reason as an atom (`:stop`,
   `:tool_calls`, …) or `{:error, reason}` for a failure, which is an event and
-  never a crash (PROV-9).
+  never a crash (PROV-9). A model that thinks out loud streams that thinking as
+  `{:reasoning, text}` beside the deltas it says, and one that thinks silently
+  emits none of it (PROV-16).
 
   A provider supplies two things: `open/4`, which resolves its key (PROV-7) and
   starts the stream, and the request that produces those events. Everything the
@@ -32,6 +34,7 @@ defmodule VoiceAssistant.Chat.LLM do
 
   @type event ::
           {:delta, String.t()}
+          | {:reasoning, String.t()}
           | {:tool_call, tool_call()}
           | {:done, atom()}
           | {:error, term()}

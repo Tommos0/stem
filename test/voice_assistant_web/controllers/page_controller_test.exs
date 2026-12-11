@@ -1,7 +1,7 @@
 defmodule VoiceAssistantWeb.PageControllerTest do
   use VoiceAssistantWeb.ConnCase
 
-  alias VoiceAssistant.Session
+  alias VoiceAssistant.{Recording, Session}
 
   # A session with something said in it, as a call would have left it. `at` is
   # pinned rather than taken from the clock, so which session is the one last
@@ -18,6 +18,23 @@ defmodule VoiceAssistantWeb.PageControllerTest do
     )
 
     id
+  end
+
+  # The events a call's record holds (REC-6), written as its own process writes
+  # them: one NDJSON line per event, with the wall-clock time it happened.
+  defp record(id, call, events) do
+    dir = Recording.dir(id, call)
+    File.mkdir_p!(dir)
+
+    body =
+      Enum.map_join(events, fn {ms, at, source, kind, text} ->
+        line =
+          Session.line(call, ms, kind, %{"at" => at, "source" => source, "text" => text})
+
+        [Jason.encode!(line), "\n"]
+      end)
+
+    File.write!(Path.join(dir, "events.ndjson"), body)
   end
 
   # SESS-17, SESS-20: both call pages carry the text box a message is typed in,
@@ -46,7 +63,10 @@ defmodule VoiceAssistantWeb.PageControllerTest do
 
       assert mic_at < text_at
       assert text_at < transcript_at
-      refute binary_part(html, mic_at, text_at - mic_at) =~ ~s(id="call-log")
+
+      # There is no pane of the call's own lines to sit above any more: a line is
+      # shown in the turn it happened in (LOG-5).
+      refute html =~ ~s(id="call-log")
     end
   end
 
@@ -83,12 +103,112 @@ defmodule VoiceAssistantWeb.PageControllerTest do
     refute above =~ "<h1"
   end
 
-  test "GET / shows the call panel and the log pane (LOG-5, LOG-7)", %{conn: conn} do
+  # LOG-5, LOG-7, VIEW-5, VIEW-6: the page's conversation is where a call's lines
+  # are shown — folded away in the block of their turn — so there is one
+  # conversation, a switch that opens every block, and no pane of raw lines.
+  test "GET / shows the conversation and no pane of its own (LOG-5, LOG-7, VIEW-6)", %{
+    conn: conn
+  } do
     html = html_response(get(conn, ~p"/"), 200)
 
     assert html =~ "Enable microphone"
-    assert html =~ ~s(id="call-log")
     assert html =~ ~s(id="call-transcript")
+    assert html =~ ~s(id="call-fold-all")
+    assert html =~ ~s(data-lines="500")
+    assert html =~ ~s(id="call-live")
+    refute html =~ ~s(id="call-log")
+  end
+
+  # VIEW-1, VIEW-4, VIEW-5, VIEW-8, VIEW-9, VIEW-10: a session's page shows its
+  # turns as blocks, each with the reasoning the model gave for it and the events
+  # of the call while it was the turn, read back from the transcript and the
+  # call's record — and what the call did before its first turn and from its end
+  # is the call's own block above and below them.
+  test "a session's page shows its turns with their reasoning and events (VIEW-1, VIEW-4, VIEW-5, VIEW-8, VIEW-9, VIEW-10)",
+       %{conn: conn} do
+    id = Session.begin()
+    call = "call-1"
+
+    Session.append(
+      id,
+      Session.line(call, 200, "final", %{
+        "at" => "2050-02-01T12:34:00.200Z",
+        "transcript" => "how tall is the Eiffel Tower"
+      })
+    )
+
+    Session.append(
+      id,
+      Session.line(call, 240, "reasoning", %{
+        "at" => "2050-02-01T12:34:00.240Z",
+        "text" => "the tower is 330 m"
+      })
+    )
+
+    Session.append(
+      id,
+      Session.line(call, 260, "reply", %{
+        "at" => "2050-02-01T12:34:00.260Z",
+        "text" => "It is 330 m."
+      })
+    )
+
+    record(id, call, [
+      {0, "2050-02-01T12:34:00.000Z", "call", "call_start", "the call started"},
+      {220, "2050-02-01T12:34:00.220Z", "stt", "stt", "final from the recogniser"},
+      {270, "2050-02-01T12:34:00.270Z", "tts", "tts", "spoken the reply"},
+      {400, "2050-02-01T12:34:00.400Z", "call", "call_end", "idle timeout"}
+    ])
+
+    html = html_response(get(conn, ~p"/sessions/#{id}"), 200)
+
+    # One block per turn, with what was said and what answered it as it was said
+    # (VIEW-1, VIEW-8).
+    assert html =~ ~r/you:<\/span>\s*how tall is the Eiffel Tower\s*<\/p>/
+    assert html =~ ~r/assistant:<\/span>\s*It is 330 m\.\s*<\/p>/
+
+    # The reasoning of that turn, folded away and saying what it holds (VIEW-2
+    # through VIEW-5).
+    assert html =~ ~s(data-block="reasoning")
+    assert html =~ "reasoning · 18 characters"
+    assert html =~ "the tower is 330 m"
+
+    # The call's own events: the one before the turn is the call's block above it
+    # (VIEW-4), and the two while it was the turn are the turn's block.
+    assert html =~ "call start · 1"
+    assert html =~ "events · 2"
+    assert html =~ "final from the recogniser"
+    assert html =~ "spoken the reply"
+
+    # And the call's end is the block below the turn, not the turn's own (VIEW-4).
+    assert html =~ "call end · 1"
+    assert html =~ "idle timeout"
+
+    {start_at, _} = :binary.match(html, "call start · 1")
+    {turn_at, _} = :binary.match(html, ~s(data-turn="1"))
+    {end_at, _} = :binary.match(html, "call end · 1")
+    assert start_at < turn_at
+    assert turn_at < end_at
+  end
+
+  # VIEW-10: a session whose calls left no record — recording off, or a call that
+  # never wrote one — is shown as its turns, with no events block at all.
+  test "a session with no record is shown without events (VIEW-10)", %{conn: conn} do
+    id = session("an unrecorded conversation", "2050-03-01T00:00:00.000Z")
+
+    html = html_response(get(conn, ~p"/sessions/#{id}"), 200)
+
+    assert html =~ "an unrecorded conversation"
+    refute html =~ ~s(data-block="events")
+  end
+
+  # VIEW-3, VIEW-11: the page keeps a call's lines to the number configuration
+  # gives it, and hands that number to the client rather than writing it in.
+  test "the page keeps the conversation's lines to the configured number (VIEW-11)", %{
+    conn: conn
+  } do
+    html = html_response(get(conn, ~p"/"), 200)
+
     assert html =~ ~s(data-lines="500")
   end
 
@@ -114,7 +234,7 @@ defmodule VoiceAssistantWeb.PageControllerTest do
     # The panel is the one last used, so arriving here and enabling the
     # microphone continues it (SESS-12).
     assert html =~ ~s(data-session="#{latest}")
-    assert html =~ "Earlier in this session"
+    assert html =~ ~s(data-turn="1")
     assert html =~ "the latest conversation"
     assert html =~ "It is sunny."
   end

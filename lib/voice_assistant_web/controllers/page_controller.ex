@@ -1,7 +1,7 @@
 defmodule VoiceAssistantWeb.PageController do
   use VoiceAssistantWeb, :controller
 
-  alias VoiceAssistant.{Lab, Session}
+  alias VoiceAssistant.{Conversation, Lab, Session}
 
   @doc """
   The main page (SESS-12, SESS-13, SESS-15): the sessions to continue, newest
@@ -49,16 +49,17 @@ defmodule VoiceAssistantWeb.PageController do
     [
       sessions: sessions,
       session: session,
-      turns: turns(session),
+      conversation: conversation(session),
       call_log_lines: log_lines(),
       lab_pages: lab_pages
     ]
   end
 
-  # What the session shown has said so far (SESS-12), read from its transcript
-  # (CONV-7, CONV-10).
-  defp turns(nil), do: []
-  defp turns(session), do: session.id |> Session.read() |> Session.turns()
+  # What the session shown has said so far, as its page shows it (SESS-12,
+  # VIEW-9): the turns its transcript holds, with the reasoning the model gave
+  # and the events of the call each turn was in, read from that call's record.
+  defp conversation(nil), do: []
+  defp conversation(session), do: Conversation.read(session.id)
 
   # The page keeps the call's log to this many lines (LOG-6); the number is
   # configuration, so it is handed to the client rather than written into it.

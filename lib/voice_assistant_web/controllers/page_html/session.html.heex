@@ -11,7 +11,11 @@
       kept in <code>{VoiceAssistant.Session.transcript_path(@session.id)}</code>
     </p>
 
-    <CallComponents.call_panel session={@session} turns={@turns} call_log_lines={@call_log_lines} />
+    <CallComponents.call_panel
+      session={@session}
+      conversation={@conversation}
+      call_log_lines={@call_log_lines}
+    />
 
     <%= if @sessions != [] do %>
       <div id="other-sessions" class="mt-8">

@@ -32,8 +32,9 @@ with a gap every few frames is heard as a crackle rather than as a loss.
   vendor and model chosen for each stage it runs (`specs/lab.md`, LAB-7); a
   `text` carrying a message the user typed (XPORT-16); and outbound, a
   `started` naming the call and the session it belongs to, state,
-  partial transcript, final transcript, reply text, tool event, error and a call
-  log line (`specs/call-log.md`, LOG-2).
+  partial transcript, final transcript, reply text, the model's reasoning
+  (XPORT-19), tool event, error and a call log line (`specs/call-log.md`,
+  LOG-2).
 - **XPORT-5** A frame addressed to a call other than the socket's own is refused
   and the socket is closed.
 - **XPORT-6** The LiveView pages do not carry audio: the meter, the transcript
@@ -82,6 +83,11 @@ with a gap every few frames is heard as a crackle rather than as a loss.
 - **XPORT-18** A call that ends of itself — its idle timeout
   (`specs/turn-taking.md`, TURN-9) — closes the socket it was started on, after
   the page has been told why it ended.
+
+- **XPORT-19** A `reasoning` control message carries one piece of the model's
+  reasoning for the turn it belongs to, in its `text`, and the page shows it in
+  that turn's reasoning block as it arrives (`specs/conversation-view.md`,
+  VIEW-2).
 
 ## Configuration
 
@@ -135,6 +141,9 @@ REC-4, REC-5). Nothing the transport itself holds outlives the call.
   typed message is the call's turn and its reply comes back to the page, a
   frame with no text in it and one sent before a call started are refused
   without closing the socket, and a call that ends of itself closes its socket.
+- `test/voice_assistant_web/call_socket_test.exs` (XPORT-19) — a piece of the
+  model's reasoning reaches the page as a `reasoning` message carrying its text,
+  beside the reply's own messages.
 - No test: XPORT-17 — what the page does with the microphone, and that its
   socket outlives it, is the browser's, and testing it needs a browser
   (XPORT-7).
