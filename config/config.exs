@@ -193,6 +193,11 @@ config :voice_assistant, :voice,
 # A tool that works in the background — Elia — is bounded by the task deadline
 # and not by the turn's (ASYNC-14, TOOL-9): five minutes, since a task Elia is
 # given takes minutes and the call keeps talking while it runs.
+#
+# A text for Elia is posted once, and the reply is read from the chat it went to
+# while Elia's turn runs (`specs/elia.md`, ELIA-3, ELIA-14): twice a second is
+# often enough to hear a sentence the moment it is written, and rare enough that
+# the read costs Elia nothing while a chat works for minutes.
 # The sessions on disk (SESS-9): a directory per session under here, holding its
 # transcript and the record of each call (CONV-1, REC-2), and how many turns of a
 # session a request is asked with (CONV-5).
@@ -204,7 +209,8 @@ config :voice_assistant, :tools,
   granted: ["clock:read", "elia:operate", "voice:choose", "voice:quiet"],
   tool_timeout_ms: 30_000,
   task_timeout_ms: 300_000,
-  tool_output_limit: 4_000
+  tool_output_limit: 4_000,
+  elia_poll_ms: 500
 
 # The stage lab (LAB-7): the vendors and models a lab page offers for a stage.
 # The name is what the page shows, the module is what the stage is started with,

@@ -118,7 +118,7 @@ introduces it.
 | [Test and latency harness](harness.md) | `HARNESS` | Checked-in audio fixtures, fake providers with configured delays, and the same path in a test as in production |
 | [Spec hygiene](spec-hygiene.md) | `SPEC` | The rules that keep `specs/` coherent, and the lint that fails the suite on the ones a machine can decide |
 | [Test traceability](test-traceability.md) | `TRACE` | Every requirement is accounted for by a test file that exists or by a `No test:` line saying why, and a lint keeps it true |
-| [Operating Elia](elia.md) | `ELIA` | One tool that takes a sentence for Elia and answers with Elia's reply, with the capability grant as its authorisation and a timeout that covers Elia's turn |
+| [Operating Elia](elia.md) | `ELIA` | Two tools that take a sentence for Elia and answer with the reply of the session's operator chat — one continues the active topic and one starts a new one — with the capability grant as their authorisation and the call's task deadline as their bound |
 | [Deploying the dev server](deploy.md) | `DEPLOY` | The dev server and the Piper speech service as systemd user services: the units the repository ships, the command that installs the dev server's, and what restarts them |
 | [Being framed by Elia](embedding.md) | `EMBED` | Which origins may frame a page — Elia's among them — and where that list comes from |
 

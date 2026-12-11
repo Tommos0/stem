@@ -194,8 +194,13 @@ defmodule VoiceAssistant.Call do
     # (TOOL-1, TOOL-2). The call's own process is with them, so a tool that acts
     # on the call it runs for can reach it: pointing this call at another voice
     # is the model's tool call and this call's own change (VOICE-6).
+    # The session is with them too: a tool that keeps something for the
+    # conversation rather than the call — the topic Elia is asked in
+    # (`specs/elia.md`, ELIA-13) — keeps it in the session's own directory.
     tool_settings =
-      Tools.settings(Keyword.get(opts, :tools, [])) |> Keyword.put(:call, self())
+      Tools.settings(Keyword.get(opts, :tools, []))
+      |> Keyword.put(:call, self())
+      |> Keyword.put(:session, session)
 
     # What the session said before this call: the context every turn of this
     # call is asked with, read once, when the call starts (SESS-10, CONV-4,

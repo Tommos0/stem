@@ -5,8 +5,8 @@ defmodule VoiceAssistant.Session do
 
   A session is one conversation that outlives the connection it was held over:
   a directory of its own under the data directory (`CONV-2`) holding its
-  transcript, and one directory per call beside it (`specs/recording.md`,
-  REC-2). Nothing indexes the sessions — the directory is the list, and each
+  transcript, the active topic it asks Elia in (`specs/elia.md`, ELIA-13), and
+  one directory per call beside them (`specs/recording.md`, REC-2). Nothing indexes the sessions — the directory is the list, and each
   transcript is read for what the list shows (`CONV-10`).
 
   It is deliberately not a database: this is one user's assistant on their own
@@ -20,6 +20,9 @@ defmodule VoiceAssistant.Session do
   # may be, since a session's page is named by it (SESS-16).
   @title_chars 60
   @id ~r/\A[A-Za-z0-9_-]{1,64}\z/
+  # What a topic's file may hold: an operator chat's id, and nothing else
+  # (ELIA-13).
+  @chat_id ~r/\A[A-Za-z0-9_-]{1,64}\z/
 
   @doc "The event kinds a transcript line may carry (CONV-2)."
   @spec kinds() :: [String.t()]
@@ -82,6 +85,51 @@ defmodule VoiceAssistant.Session do
   @doc "A session's transcript: the one file in its directory (CONV-1)."
   @spec transcript_path(String.t()) :: String.t()
   def transcript_path(id), do: Path.join(dir(id), "transcript.ndjson")
+
+  @doc """
+  Where a session keeps the active topic it asks Elia in (ELIA-13): a file of its
+  own in the session's directory, beside its transcript and the record of each
+  call (REC-2).
+  """
+  @spec topic_path(String.t()) :: String.t()
+  def topic_path(id), do: Path.join(dir(id), "topic")
+
+  @doc """
+  The session's active topic (ELIA-12, ELIA-13): the operator chat its asks go to
+  on Elia's side, or `nil` when it has none.
+
+  A session that has asked Elia nothing has no topic, and neither does one whose
+  file holds something that is not a chat id — an older file, or one a crash left
+  half written (`specs/elia.md`, ## Stored data). The next ask then starts a chat
+  and rewrites it, so what is read here is never a shape to migrate.
+  """
+  @spec topic(term()) :: String.t() | nil
+  def topic(id) do
+    with true <- id?(id),
+         {:ok, text} <- File.read(topic_path(id)) do
+      chat_id(String.trim(text))
+    else
+      _none -> nil
+    end
+  end
+
+  @doc """
+  Makes `chat` the session's active topic (ELIA-12, ELIA-16): the operator chat
+  its next ask continues.
+
+  A session that is not on disk keeps nothing, which is not an error: the ask
+  that wrote it happened either way.
+  """
+  @spec put_topic(term(), String.t()) :: :ok | {:error, term()}
+  def put_topic(id, chat) when is_binary(chat) do
+    if id?(id), do: File.write(topic_path(id), chat), else: :ok
+  end
+
+  # What a topic is: a chat id, and nothing else. A file holding anything but one
+  # is read as no topic rather than joined into a URL.
+  defp chat_id(text) do
+    if Regex.match?(@chat_id, text), do: text, else: nil
+  end
 
   @doc """
   One transcript line (CONV-2, CONV-8, CONV-9): when the event happened both as
