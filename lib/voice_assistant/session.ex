@@ -14,7 +14,7 @@ defmodule VoiceAssistant.Session do
   cannot be corrupted into something unopenable by a crash.
   """
 
-  @kinds ~w(call_start call_end state utterance_start utterance_end partial final reply tool_call tool_result error timing)
+  @kinds ~w(call_start call_end state utterance_start utterance_end partial final reply tool_call tool_result error timing watch)
 
   # How much of the first thing said names a session (SESS-14), and what an id
   # may be, since a session's page is named by it (SESS-16).
@@ -250,6 +250,112 @@ defmodule VoiceAssistant.Session do
         turns
     end)
     |> Enum.reverse()
+  end
+
+  ## the watch a session keeps (specs/monitor.md, MON-2, MON-11)
+
+  @doc """
+  Where a session keeps the watch that follows its topic (`specs/monitor.md`,
+  MON-2): a file of its own beside the topic (ELIA-13), holding the chat it
+  watches, the messages already presented, the status last read, when it started
+  and when it last said something.
+  """
+  @spec watch_path(String.t()) :: String.t()
+  def watch_path(id), do: Path.join(dir(id), "watch")
+
+  @doc "Where a session keeps the events no call has taken yet (MON-11)."
+  @spec events_path(String.t()) :: String.t()
+  def events_path(id), do: Path.join(dir(id), "events.ndjson")
+
+  @doc """
+  The watch the session keeps (MON-2), or `nil` when it keeps none.
+
+  A file that does not decode is read as no watch rather than failing the call
+  that reads it, and the next ask starts one again (`specs/monitor.md`,
+  ## Stored data).
+  """
+  @spec watch(term()) :: map() | nil
+  def watch(id) do
+    with true <- id?(id),
+         {:ok, text} <- File.read(watch_path(id)),
+         {:ok, record} when is_map(record) <- Jason.decode(text) do
+      record
+    else
+      _none -> nil
+    end
+  end
+
+  @doc "Keeps the session's watch on disk, which is what a restart resumes (MON-2)."
+  @spec put_watch(term(), map()) :: :ok | {:error, term()}
+  def put_watch(id, record) when is_map(record) do
+    if id?(id), do: File.write(watch_path(id), Jason.encode!(record)), else: :ok
+  end
+
+  @doc "A watch that has stopped is kept nowhere (MON-16)."
+  @spec delete_watch(term()) :: :ok
+  def delete_watch(id) do
+    if id?(id), do: File.rm(watch_path(id))
+
+    :ok
+  end
+
+  @doc """
+  Keeps an event for the next call in the session (MON-11): one NDJSON line each,
+  appended as the event happens and nothing rewriting it (CONV-3).
+  """
+  @spec keep_event(term(), map()) :: :ok
+  def keep_event(id, event) when is_map(event) do
+    if id?(id), do: File.write(events_path(id), [Jason.encode!(event), "\n"], [:append])
+
+    :ok
+  end
+
+  @doc """
+  Keeps these events among the ones no call has taken, without writing one that
+  is already there (MON-11, MON-13): a call that did not present an event puts it
+  back, and the event it was handed at its start is already on the list.
+  """
+  @spec keep_events(term(), [map()]) :: :ok
+  def keep_events(id, events) do
+    held = kept_events(id)
+    known = MapSet.new(held, &Map.get(&1, "id"))
+
+    case Enum.reject(events, &MapSet.member?(known, Map.get(&1, "id"))) do
+      [] -> :ok
+      fresh -> File.write(events_path(id), Enum.map(held ++ fresh, &[Jason.encode!(&1), "\n"]))
+    end
+  end
+
+  @doc "The events a session kept and no call has taken (MON-11), oldest first."
+  @spec kept_events(term()) :: [map()]
+  def kept_events(id) do
+    with true <- id?(id),
+         {:ok, body} <- File.read(events_path(id)) do
+      body |> String.split("\n", trim: true) |> Enum.flat_map(&decode/1)
+    else
+      _none -> []
+    end
+  end
+
+  @doc """
+  Drops the events a call presented (MON-12), and nothing else, so what is left
+  is what a later call still has to say.
+  """
+  @spec drop_events(term(), [String.t()]) :: :ok
+  def drop_events(id, ids) do
+    with true <- id?(id),
+         {:ok, _body} <- File.read(events_path(id)) do
+      taken = MapSet.new(ids)
+
+      case Enum.reject(kept_events(id), &MapSet.member?(taken, Map.get(&1, "id"))) do
+        [] -> File.rm(events_path(id))
+        rest -> File.write(events_path(id), Enum.map(rest, &[Jason.encode!(&1), "\n"]))
+      end
+
+      :ok
+    else
+      _none -> :ok
+    end
   end
 
   ## when a session was created, and when it was last used

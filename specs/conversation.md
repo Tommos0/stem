@@ -22,7 +22,8 @@ calls and each line says which one it belongs to.
 - **CONV-2** Event kinds are: call start, call end, state change, utterance
   start, utterance end, partial, final, reply clause, tool call, tool result,
   error and timing, and — for a call with background tasks or silence mode —
-  task and silence (`specs/async-conversation.md`, ASYNC-15).
+  task and silence (`specs/async-conversation.md`, ASYNC-15), and — for a
+  session with a watch — event (`specs/monitor.md`, MON-9).
 - **CONV-3** A line is written when its event happens, and nothing rewrites the
   file.
 - **CONV-4** The model's context is built from finals, reply clauses and tool
@@ -67,7 +68,8 @@ needs no migration. A background task's result is a final whose `input` is
 `task` (CONV-12, ASYNC-5), with the tool's `name` and its `outcome` beside the
 text, and a task's start and a change of silence mode are lines of the kinds
 `task` and `silence`: a reader that predates them reads the final as a turn and
-skips the two kinds, so this too is backward compatible and needs no
+skips the two kinds, and an `event` line (MON-9) is skipped by a reader that
+does not know it, so this too is backward compatible and needs no
 migration.
 
 ## Out of scope

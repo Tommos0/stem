@@ -14,6 +14,11 @@ defmodule VoiceAssistant.Application do
       # The call registry and supervisor: one temporary process per call
       # (SESS-1, SESS-2).
       {Registry, keys: :unique, name: VoiceAssistant.CallRegistry},
+      # The watches a session keeps on the chat it asked (MON-2): registered by
+      # session, supervised apart from the calls, so a call's end leaves one
+      # running.
+      {Registry, keys: :unique, name: VoiceAssistant.WatchRegistry},
+      {DynamicSupervisor, name: VoiceAssistant.WatchSupervisor, strategy: :one_for_one},
       {DynamicSupervisor, name: VoiceAssistant.CallSupervisor, strategy: :one_for_one},
       # Start a worker by calling: VoiceAssistant.Worker.start_link(arg)
       # {VoiceAssistant.Worker, arg},
@@ -23,7 +28,9 @@ defmodule VoiceAssistant.Application do
 
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options
+
     opts = [strategy: :one_for_one, name: VoiceAssistant.Supervisor]
+
     Supervisor.start_link(children, opts)
   end
 

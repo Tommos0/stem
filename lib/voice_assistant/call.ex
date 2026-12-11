@@ -35,6 +35,7 @@ defmodule VoiceAssistant.Call do
     Recording,
     Session,
     Tools,
+    Watch,
     Utterance,
     VAD
   }
@@ -207,6 +208,17 @@ defmodule VoiceAssistant.Call do
     # CONV-7).
     history = if session, do: Pipeline.history(Session.read(session)), else: []
 
+    # MON-2: a watch a restart interrupted is resumed by the first call of its
+    # session, with that call's settings.
+    if session, do: Watch.resume(session, tool_settings)
+
+    # MON-11: the events the session's watch kept while no call was up are this
+    # call's to tell, and the ones that arrive while it is up are broadcast to
+    # it (MON-10).
+    events = if session, do: kept_events(session), else: []
+
+    if session, do: Phoenix.PubSub.subscribe(VoiceAssistant.PubSub, "session:" <> session)
+
     state = %{
       id: Keyword.fetch!(opts, :id),
       session: session,
@@ -235,6 +247,9 @@ defmodule VoiceAssistant.Call do
       # left that no turn has taken yet, oldest first (ASYNC-3, ASYNC-4).
       tasks: %{},
       results: [],
+      # MON-10, MON-11: the events of the session's watch no turn has presented
+      # yet, oldest first.
+      events: events,
       # Silence mode, off when the call starts (ASYNC-9), and the phrases that
       # turn it on (ASYNC-11).
       silent?: false,
@@ -295,6 +310,9 @@ defmodule VoiceAssistant.Call do
     state
     |> notify_state()
     |> arm_idle()
+    # MON-11: the events the session kept while no call was up are told at the
+    # start of the call, which is free to speak the moment it is up.
+    |> maybe_present()
     |> then(&{:ok, &1})
   end
 
@@ -535,6 +553,26 @@ defmodule VoiceAssistant.Call do
     {:noreply, if(state.state == :thinking, do: say_stage_failed(state), else: state)}
   end
 
+  # MON-10: the session's watch has something the caller has not heard. It joins
+  # the pending events, and a turn is started for it when the call is free
+  # (MON-14).
+  def handle_info({:watch_event, event}, state) do
+    {:noreply,
+     %{state | events: state.events ++ [event]}
+     |> log("watch", "event", "arrived: #{event.source}", %{
+       event: event.source,
+       id: event.id,
+       chat: event.chat
+     })
+     |> maybe_present()}
+  end
+
+  # MON-18: a watch's own line, on the page's log while this call is up to show
+  # it.
+  def handle_info({:watch_log, source, kind, text, figures}, state) do
+    {:noreply, log(state, source, kind, text, figures)}
+  end
+
   def handle_info(_other, state), do: {:noreply, state}
 
   # SESS-3: a call that ends, whether it finished or crashed, writes its final
@@ -546,6 +584,10 @@ defmodule VoiceAssistant.Call do
       end_task(task)
       Process.exit(task.pid, :kill)
     end)
+
+    # MON-13: an event this call did not present — silence mode on, or the call
+    # ending first — is kept for the next call in the session rather than lost.
+    keep_events(state)
 
     write(state, "call_end", %{
       reason: reason_text(reason),
@@ -976,11 +1018,16 @@ defmodule VoiceAssistant.Call do
     {texts, %{state | results: [], turn_lines: state.turn_lines ++ lines}}
   end
 
-  # ASYNC-6, ASYNC-9: the output policy. A turn is started for the oldest
-  # pending result only when nothing else is going on — silence mode off, no
-  # speech being collected or heard, no reply in flight — and the result is that
+  # ASYNC-6, ASYNC-9: the output policy. A turn is started for the oldest pending
+  # result — or, first, for the oldest event of the session's watch (MON-10) —
+  # only when nothing else is going on: silence mode off, no speech being
+  # collected or heard, no reply in flight. What a turn is started with is that
   # turn's transcript, so it is answered, spoken and interrupted as any turn is
-  # (ASYNC-8).
+  # (ASYNC-8, MON-14).
+  defp maybe_present(%{events: [_ | _]} = state) do
+    if free?(state), do: present_event(state), else: state
+  end
+
   defp maybe_present(%{results: []} = state), do: state
 
   defp maybe_present(state) do
@@ -990,6 +1037,54 @@ defmodule VoiceAssistant.Call do
   defp free?(state) do
     not state.silent? and reply_stages?(state) and state.utterance_pid == nil and
       state.state in [:idle, :listening] and state.stt == nil and not VAD.speaking?(state.vad)
+  end
+
+  # MON-12: an event is presented once. What a call presents leaves the pending
+  # events and the session's kept ones, so neither a later turn nor a later call
+  # says it again.
+  defp present_event(state) do
+    [event | rest] = state.events
+
+    state =
+      %{state | events: rest}
+      |> enter_turn()
+      |> Map.update!(:turn_lines, &(&1 ++ List.wrap(event[:line])))
+      |> drop_event(event)
+      |> log("watch", "event", "presented: #{event.source}", %{
+        event: event.source,
+        id: event.id,
+        chat: event.chat
+      })
+
+    {:ok, pid, ref} = start_utterance(state, transcript: event.text)
+    %{state | utterance: ref, utterance_pid: pid}
+  end
+
+  defp drop_event(%{session: nil} = state, _event), do: state
+
+  defp drop_event(state, event) do
+    if event.id, do: Session.drop_events(state.session, [event.id])
+
+    state
+  end
+
+  # MON-11: what the session's watch kept while no call was up, oldest first.
+  # Their lines are already in the transcript this call was asked with, so they
+  # join no turn's lines: the model has them, and is told once.
+  defp kept_events(session) do
+    session
+    |> Session.kept_events()
+    |> Enum.map(&%{id: &1["id"], source: &1["source"], chat: &1["chat"], text: &1["text"]})
+  end
+
+  # MON-13: the events this call did not present go back among the session's
+  # kept ones, in the shape the file holds them in.
+  defp keep_events(%{session: nil} = _state), do: :ok
+
+  defp keep_events(state) do
+    state.events
+    |> Enum.map(&Map.take(&1, [:id, :at, :source, :chat, :text]))
+    |> then(&Session.keep_events(state.session, &1))
   end
 
   defp present(state) do

@@ -30,6 +30,7 @@ defmodule VoiceAssistant.Tools do
     VoiceAssistant.Tools.Clock,
     VoiceAssistant.Tools.Elia.Ask,
     VoiceAssistant.Tools.Elia.Topic,
+    VoiceAssistant.Tools.Elia.Unwatch,
     VoiceAssistant.Tools.Quiet,
     VoiceAssistant.Tools.Voice,
     VoiceAssistant.Tools.Voices

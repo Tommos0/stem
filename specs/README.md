@@ -112,6 +112,7 @@ introduces it.
 | [Sessions](session.md) | `SESS` | One durable conversation and the calls made in it: supervised and registered by id, gone when they crash rather than resurrected without a client, and continued from the main page |
 | [Tools and capabilities](tools.md) | `TOOL` | The agent's tools, scoped by a capability grant fixed at call start; deadlined, jailed, logged, and never approved mid-sentence |
 | [Asynchronous conversation](async-conversation.md) | `ASYNC` | A tool that works in the background: its result belongs to the call, not the turn, and is spoken only when the call is free and the user has not asked for quiet — silence mode being a hard block on speech the call enforces |
+| [Watching Elia's topic](monitor.md) | `MON` | A session watches the operator chat it asked: a read every couple of minutes and an update question to a quiet chat, whose news is an event the call speaks when it is free — kept for the next call when it is not |
 | [Session transcript](conversation.md) | `CONV` | Append-only NDJSON per session; the model's context is built from finals and tool events, never from partials |
 | [Call recording](recording.md) | `REC` | What a call leaves on disk beside its session for later analysis: the audio it was given and produced, every event with its time and figures, and each stage's own input and output |
 | [Access, keys and spend](auth.md) | `AUTH` | A user before a call, keys per user outside the repo, a concurrent-call cap and a spend cap that ends the call |

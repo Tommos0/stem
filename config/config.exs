@@ -210,7 +210,18 @@ config :voice_assistant, :tools,
   tool_timeout_ms: 30_000,
   task_timeout_ms: 300_000,
   tool_output_limit: 4_000,
-  elia_poll_ms: 500
+  elia_poll_ms: 500,
+  # The watch a session keeps on the chat it asked (`specs/monitor.md`): a read
+  # every two minutes (MON-3), an update question to a chat that has said nothing
+  # for ten (MON-6), a shorter wait for its answer than an ask makes (MON-7),
+  # five failed reads in a row before the watch stops (MON-8), and two hours of
+  # watching before it stops itself (MON-16).
+  elia_monitor_ms: 120_000,
+  elia_heartbeat_ms: 600_000,
+  elia_update_wait_ms: 30_000,
+  elia_monitor_failures: 5,
+  elia_watch_max_ms: 7_200_000,
+  elia_update_question: "Wat is de stand van het werk? Antwoord in één of twee zinnen."
 
 # The stage lab (LAB-7): the vendors and models a lab page offers for a stage.
 # The name is what the page shows, the module is what the stage is started with,

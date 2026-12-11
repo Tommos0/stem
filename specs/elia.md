@@ -136,9 +136,10 @@ another way to wait.
 
 - A push of any kind from Elia, SSE included: the task reads the chat until its
   turn has answered, and that read stops with the task.
-- Following an operator chat from anywhere but the task waiting on it: what
-  became of a text after its task ended is the chat's own, and the next ask in
-  that topic reads it there.
+- Following an operator chat beyond the read a tool makes: a session's watch is
+  the exception and is its own (MON-1); what became of a text after its task
+  ended, with no watch on it, is the chat's own and the next ask in that topic
+  reads it there.
 - Going back to a topic that is no longer active, listing a session's topics and
   naming one: a topic is changed by starting a new one (ELIA-16), and an earlier
   one is reached on Elia's side, where its chat list is.
@@ -168,9 +169,10 @@ file rather than a different content, and there is nothing to migrate. A file
 that holds something which is not a chat id is read as no topic, and the next
 ask starts a chat and rewrites it.
 
-Nothing else is kept on this side: the queue of texts and the message a running
-turn is writing are Elia's, held by its session and stored nowhere (EAPI-25,
-EAPI-28).
+The files a session's watch keeps are that watch's (`specs/monitor.md`, MON-11)
+and not these tools'. Nothing else is kept on this side: the queue of texts and
+the message a running turn is writing are Elia's, held by its session and
+stored nowhere (EAPI-25, EAPI-28).
 
 ## Implementation
 

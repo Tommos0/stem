@@ -36,6 +36,7 @@ defmodule VoiceAssistant.Tools.Elia do
 
   alias VoiceAssistant.Session
   alias VoiceAssistant.Tools
+  alias VoiceAssistant.Watch
 
   # Elia's own development server, which is where it runs on this machine.
   @default_url "http://localhost:7000/api/elia"
@@ -106,17 +107,30 @@ defmodule VoiceAssistant.Tools.Elia do
       # now on, whether this ask started it or continued it.
       _kept = Session.put_topic(session, id)
 
-      reply(id, text, settings)
+      answer = reply(id, text, settings)
+
+      # MON-1, MON-5: the session watches the chat it is talking in from the
+      # answer on — the reply this ask just answered is not news, and a chat
+      # that carries on working is followed rather than left (specs/monitor.md).
+      _watch = Watch.start(session, id, settings)
+
+      answer
     end
   end
 
   # One request, and no second one (ELIA-3): `retry: false`, since Elia's own
   # turn carries on regardless and a retry would spend the deadline twice.
-  #
   # No proxy, as for a stage that reaches a service on this machine (PIPER-7):
+
   # the environment's proxy is not what reaches Elia, and an install behind one
   # would otherwise fail to see a service beside it.
-  defp post(text, chat, settings) do
+  @doc """
+  Posts `text` to a chat — the one `chat` names, or a new one when it is `nil` —
+  and answers the id of the chat it went to (ELIA-3, EAPI-1). This is the one
+  post an ask makes and the one a watch makes (MON-3, MON-6).
+  """
+  @spec post(String.t(), String.t() | nil, keyword()) :: {:ok, String.t()} | {:error, term()}
+  def post(text, chat, settings) do
     request =
       [
         url: url(settings) <> chat_query(chat),
@@ -151,14 +165,22 @@ defmodule VoiceAssistant.Tools.Elia do
 
   # ELIA-14: the read of that chat, until its turn is no longer running and the
   # operator has said something, and never past the task's deadline (ASYNC-14).
-  defp reply(id, text, settings) do
-    deadline = System.monotonic_time(:millisecond) + Tools.task_timeout_ms(settings)
+  @doc """
+  Reads `id` until the operator has answered `text` and its turn is over
+  (ELIA-14), waiting at most `wait_ms` — the task's deadline when it is `nil`,
+  which is what an ask waits (ASYNC-14), and a watch's own shorter wait for the
+  answer to an update question (MON-7).
+  """
+  @spec reply(String.t(), String.t(), keyword(), non_neg_integer() | nil) ::
+          {:ok, String.t()} | {:error, term()}
+  def reply(id, text, settings, wait_ms \\ nil) do
+    deadline = System.monotonic_time(:millisecond) + (wait_ms || Tools.task_timeout_ms(settings))
 
     wait(id, text, settings, deadline)
   end
 
   defp wait(id, text, settings, deadline) do
-    case messages(id, settings) do
+    case read_chat(id, settings) do
       {:ok, %{"status" => status} = chat} ->
         case said(chat, text) do
           {:said, reply} when status != "working" -> {:ok, reply}
@@ -185,7 +207,12 @@ defmodule VoiceAssistant.Tools.Elia do
   end
 
   # EAPI-26: a chat's messages, oldest first, with its status.
-  defp messages(id, settings) do
+  @doc """
+  One read of a chat (EAPI-26, MON-3): its messages, oldest first, and the status
+  of the turn they belong to.
+  """
+  @spec read_chat(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def read_chat(id, settings) do
     request =
       [
         url: messages_url(id, settings),

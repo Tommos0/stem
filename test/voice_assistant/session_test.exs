@@ -76,9 +76,11 @@ defmodule VoiceAssistant.SessionTest do
   end
 
   test "every kind the transcript carries is one the specs name (CONV-2)" do
+    # CONV-2 names `watch` too, the line a session's watch writes (MON-9,
+    # MON-18).
     assert Enum.sort(Session.kinds()) ==
              Enum.sort(
-               ~w(call_start call_end state utterance_start utterance_end partial final reply tool_call tool_result error timing)
+               ~w(call_start call_end state utterance_start utterance_end partial final reply tool_call tool_result error timing watch)
              )
   end
 

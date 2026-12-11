@@ -16,6 +16,7 @@ defmodule VoiceAssistant.Tools.EliaTest do
   alias VoiceAssistant.Tools.Elia
   alias VoiceAssistant.Tools.Elia.Ask
   alias VoiceAssistant.Tools.Elia.Topic
+  alias VoiceAssistant.Tools.Elia.Unwatch
 
   @url "http://elia.test/api/elia"
   @token "a-token"
@@ -155,8 +156,12 @@ defmodule VoiceAssistant.Tools.EliaTest do
     assert Tools.offered(Tools.settings(granted: ["clock:read"]))
            |> Enum.map(& &1["function"]["name"]) == ["get_time"]
 
+    # MON-17: the watch's own tool is offered under the same grant, because
+    # what it stops is that session's watch and nothing else.
+    assert Unwatch.capability() == "elia:operate"
+
     assert Tools.offered(settings(nil)) |> Enum.map(& &1["function"]["name"]) ==
-             ["ask_elia", "start_elia_topic"]
+             ["ask_elia", "start_elia_topic", "stop_watching_elia"]
   end
 
   test "each schema takes one string argument (ELIA-2, ELIA-15)" do
@@ -200,8 +205,10 @@ defmodule VoiceAssistant.Tools.EliaTest do
     assert query == %{}
 
     # And the read is of the chat the answer named, which is the topic from then
-    # on (ELIA-13).
-    assert reads(self()) == ["chat-1"]
+    # on (ELIA-13). The second read is the watch that starts on the topic once
+    # the ask has answered (MON-1, MON-5): the reply is what it has already been
+    # told, not news.
+    assert reads(self()) == ["chat-1", "chat-1"]
     assert Session.topic(session) == "chat-1"
   end
 
@@ -344,8 +351,8 @@ defmodule VoiceAssistant.Tools.EliaTest do
              Ask.run(%{"text" => "go"}, settings(session, plug: plug))
 
     # Two reads: the running turn's message, and then the reply once its turn
-    # was over.
-    assert reads(self()) == ["chat-1", "chat-1"]
+    # was over — and one more for the watch the answer starts (MON-1, MON-5).
+    assert reads(self()) == ["chat-1", "chat-1", "chat-1"]
   end
 
   test "a turn that ends without a word is answered as no reply (ELIA-14)" do
