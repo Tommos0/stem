@@ -63,6 +63,10 @@ the audio beside it, kept for afterwards.
   record, with the text it gave, when the reasoning for that turn is over
   (`specs/conversation.md`, CONV-13).
 
+- **REC-16** A call that ends writes its end as the last line of the record, with
+  the reason it ended and how many turns it had, so that a record read back has
+  an end as well as a start (`specs/conversation-view.md`, VIEW-4).
+
 ## Configuration
 
 - `:data_dir` — the directory a session and its records live under
@@ -87,7 +91,10 @@ the lines are NDJSON whose fields are added and never removed, so a reader
 tolerates an absent field and a change that removes one needs a read-time
 fallback and says so here. A call that crashed leaves a last line that may be
 incomplete and audio with no trailer: a reader stops at the last complete line
-and plays the audio it has.
+and plays the audio it has. A record written before REC-16 has no line saying
+the call ended — and neither has one of a call that was killed rather than
+stopped — so a reader places a trailing event where it is rather than looking
+for an end: backward compatible, and nothing to migrate.
 
 ## Out of scope
 
@@ -110,6 +117,7 @@ and plays the audio it has.
 ## Tests
 
 - `test/voice_assistant/recording_test.exs` (REC-2 to REC-7, REC-12, REC-13, REC-14) — a record is a directory under its session's named by the call's id, and an id that is not a name cannot reach outside it; its first line names the call, the session and the stages; the frames are written in the order they went, as the raw PCM they were; an event is one line with its times, its source, its kind, its text and its figures; an event about audio carries the range it is about; a figure that cannot be encoded is written as the text it inspects to; a frame is handed over and not waited on; a call that dies closes its record; and a call whose recording is off writes none.
-- `test/voice_assistant/call_test.exs` (REC-15) — the model's reasoning is one
-  line of the record, with the text it gave.
+- `test/voice_assistant/call_test.exs` (REC-15, REC-16) — the model's reasoning
+  is one line of the record, with the text it gave, and a call that ends writes
+  its end as the record's last line, with the reason it ended.
 - `test/voice_assistant/call_test.exs` (REC-1, REC-2, REC-4, REC-5, REC-7, REC-8, REC-9, REC-10, REC-11, REC-13) — a call that belongs to a session is recorded, its input and its output as the frames they were; the record places each request's audio and keeps every hypothesis; the model's request, its deltas, the clauses with the audio they produced and each stage's measured time are written; and a call that belongs to no session writes no transcript.

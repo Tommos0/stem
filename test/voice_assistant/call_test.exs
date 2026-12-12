@@ -915,7 +915,36 @@ defmodule VoiceAssistant.CallTest do
     assert Enum.find(recorded, &(&1["kind"] == "reasoning"))["text"] == "the tower is 330 m"
   end
 
-  # CONV-4, CONV-13: a model that thinks silently writes no reasoning line, and
+  # REC-16: a call that ends says so, as the last line of its record, with the
+  # reason it ended and how many turns it had — so a record read back has an end
+  # as well as a start, and the page can show the lines that came after the last
+  # turn as the call's own (VIEW-4).
+  test "a call that ends writes its end as the record's last line (REC-16)" do
+    session = Session.begin()
+
+    {id, _pid} =
+      start_call(session: session, llm: [deltas: ["a reply"]], tts: [audio: TestAudio.tone(200)])
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:reply, %{text: "a reply"}}}, 2_000
+    assert_receive {:voice, {:state, :idle}}, 3_000
+
+    Call.close(id)
+
+    recorded =
+      await_record(session, id, fn recorded ->
+        Enum.any?(recorded, &(&1["kind"] == "call_end"))
+      end)
+
+    assert %{"source" => "call", "kind" => "call_end", "figures" => %{"turns" => 1}} =
+             List.last(recorded)
+
+    assert is_binary(List.last(recorded)["text"])
+  end
+
+  # CONV-4, CONV-13: a model that thinks silently writes no reasoning line, and  # CONV-4, CONV-13: a model that thinks silently writes no reasoning line, and
   # the transcript of its turn is what it always was.
   test "a turn with no reasoning writes no reasoning line (CONV-13)" do
     session = Session.begin()

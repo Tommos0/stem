@@ -602,6 +602,15 @@ defmodule VoiceAssistant.Call do
       ms: now() - state.started_at
     })
 
+    # REC-16: and the record says how the call ended, as its last event, so that
+    # reading it back gives the call an end as well as a start (VIEW-4).
+    record(state, %{
+      source: "call",
+      kind: "call_end",
+      text: reason_text(reason),
+      figures: %{turns: state.turn}
+    })
+
     # REC-13: what the record holds is on disk and its files are shut. A call
     # killed rather than stopped has no terminate to run, and the record's own
     # monitor closes it there (REC-12).

@@ -24,7 +24,9 @@ same way while the call runs and after it, read back from what the session kept
   call since the turn before it, each with the time it happened, its source, its
   kind, its text and the figures it carries (LOG-2, LOG-8, LOG-9).
 - **VIEW-4** The events of a call from its start to its first turn, and from its
-  last turn to its end, are the call's own block, above and below the turns.
+  last turn to its end, are the call's own block, above and below the turns — the
+  end being the line the record writes when the call ends (`specs/recording.md`,
+  REC-16).
 - **VIEW-5** A block is folded away until it is opened: it says what it holds —
   what it is and how many entries or characters — and opens and closes on a
   click.
@@ -65,7 +67,10 @@ The view stores nothing of its own: what it reads back is the transcript's
 `reasoning` line (`specs/conversation.md`, CONV-13) and the record's events
 (REC-6), both already written, so no shape is added to disk here. A transcript
 with no reasoning line and a session whose calls left no record are read as
-turns without those blocks: backward compatible, and nothing to migrate.
+turns without those blocks, and a record with no line saying the call ended — one
+written before REC-16, or one of a call that was killed — is read with its last
+events in the last turn rather than in a block below it: backward compatible, and
+nothing to migrate.
 
 ## Out of scope
 
