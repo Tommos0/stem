@@ -52,6 +52,14 @@ supervised process tree. What the stages must achieve is `specs/latency.md`
   synthesis or the reply's lines in the transcript, so nothing it thinks is
   spoken.
 
+- **PIPE-12** The default system prompt says the reply is spoken aloud, and
+  keeps the reply to what speech can carry: one or two short sentences of plain
+  spoken language, and none of what can only be read — file paths, code,
+  commands, URLs, hashes and other long identifiers — with a thing named in
+  words where its written form would have been read out. It is the call's
+  `:system_prompt` setting, so a call that carries a prompt of its own is asked
+  with that one instead.
+
 ## Terms
 
 - **Utterance** — one spoken turn by the user and everything the assistant does
@@ -66,7 +74,9 @@ supervised process tree. What the stages must achieve is `specs/latency.md`
 - `lib/voice_assistant/call.ex` — the call process (PIPE-1)
 - `lib/voice_assistant/utterance.ex` — the utterance subtree (PIPE-2, PIPE-6)
 - `lib/voice_assistant/pipeline.ex` — the stages, clause cutting and the stamps
-  (PIPE-3, PIPE-4, PIPE-5, PIPE-8, PIPE-10)
+  (PIPE-3, PIPE-4, PIPE-5, PIPE-8, PIPE-10, PIPE-12), and the default prompt a
+  call with none of its own is asked with (PIPE-12)
+- `config/config.exs` — the `:system_prompt` a call is asked with (PIPE-12)
 - `lib/voice_assistant/speech/stt.ex`, `speech/tts.ex`,
   `chat/llm.ex` — the streaming behaviours (PIPE-3, PIPE-6)
 
@@ -79,4 +89,8 @@ supervised process tree. What the stages must achieve is `specs/latency.md`
   the page and the transcript as reasoning and is neither cut into a clause nor
   synthesized: no audio is produced for it, and the reply's clauses carry only
   what the model said.
+- `test/voice_assistant/pipeline_test.exs` (PIPE-12) — the prompt a turn is
+  asked with says the reply is spoken aloud and leaves out what can only be
+  read, and a `:system_prompt` of the call's own is what a request carries in
+  its place.
 - No test: PIPE-5 — a generation is started on the final transcript, so nothing is started on a partial and abandoned when the final differs from it; starting one earlier is a latency decision of its own, and PROV-11 is what would make a partial safe to start on.

@@ -143,6 +143,27 @@ defmodule VoiceAssistant.PipelineTest do
     assert tool == %{role: "tool", tool_call_id: "call_1", content: "12:00"}
   end
 
+  # PIPE-12: what the assistant is told it is says the reply is spoken aloud and
+  # keeps it to what speech can carry; a prompt of the call's own is what the
+  # request carries in its place. The prompt this app ships in `config/config.exs`
+  # and the built-in one are the same text, so a call asked with either hears the
+  # same instruction, and a deployment that writes its own prompt keeps the two
+  # together.
+  test "the prompt keeps the reply to what can be spoken (PIPE-12)" do
+    prompt = Pipeline.system_prompt(Application.get_env(:voice_assistant, :voice, []))
+
+    assert prompt =~ "spoken aloud"
+    assert prompt =~ "short sentences"
+    assert prompt =~ "spoken language"
+
+    for readable_only <- ["file path", "code", "command", "URL", "hash", "long identifiers"] do
+      assert prompt =~ readable_only
+    end
+
+    assert Pipeline.system_prompt([]) == prompt
+    assert Pipeline.system_prompt(system_prompt: "be brief") == "be brief"
+  end
+
   # LAT-4: a stage over its own configured budget is a violation naming the
   # stage, the utterance and the measured value; one under it is not.
   test "a stage over its own budget is a violation (LAT-4)" do

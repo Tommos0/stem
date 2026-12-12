@@ -12,7 +12,10 @@ defmodule VoiceAssistant.Pipeline do
 
   @default_min_chars 16
 
-  @default_system_prompt "You are a helpful voice assistant. Answer in one or two short sentences, in plain spoken language."
+  @default_system_prompt "You are a voice assistant: everything you say is spoken aloud. Answer in one " <>
+                           "or two short sentences of plain spoken language, and leave out what can " <>
+                           "only be read: no file paths, no code, no commands, no URLs, no hashes or " <>
+                           "other long identifiers. Name a thing in words instead."
 
   @default_stage_failed_text "Sorry, something went wrong. Please say that again."
 

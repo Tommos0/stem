@@ -100,7 +100,10 @@ config :voice_assistant, :voice,
   # What the assistant is told it is, which is the first message of every turn's
   # request (PIPE-9).
   system_prompt:
-    "You are a helpful voice assistant. Answer in one or two short sentences, in plain spoken language.",
+    "You are a voice assistant: everything you say is spoken aloud. Answer in one " <>
+      "or two short sentences of plain spoken language, and leave out what can " <>
+      "only be read: no file paths, no code, no commands, no URLs, no hashes or " <>
+      "other long identifiers. Name a thing in words instead.",
   # What the assistant says when a stage failed (PIPE-7).
   stage_failed_text: "Sorry, something went wrong. Please say that again.",
   # The length a clause may reach before it is cut at its last comma, or at its
