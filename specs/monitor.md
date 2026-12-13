@@ -179,7 +179,12 @@ skipped by a reader that does not know it.
   one; an event is presented once and one the call did not present is kept
   again; a watch past its deadline stops with an event; and `stop_watching_elia`
   stops it — against an in-process `Plug` in Elia's place, so no test reaches the
-  network (HARNESS).
+  network (HARNESS). An event is presented there by the orchestrator's fallback
+  (ORC-9), the fake model answering no decision.
+- `test/voice_assistant/orchestrator_test.exs` (MON-10) — the clause MON-10
+  gained: events presented as the orchestrator's decision says — two in one
+  turn, oldest first, or none yet — and the oldest event in a turn of its own
+  when the decision fails.
 - `test/voice_assistant/session_test.exs` and
   `test/voice_assistant/tools/elia_test.exs` — the facts the watch leans on: the
   transcript carries the kind `watch` beside `final` (MON-9, MON-18), and an ask

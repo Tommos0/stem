@@ -3,6 +3,13 @@ defmodule VoiceAssistant.AsyncTest do
   # (`specs/async-conversation.md`, ASYNC). Every stage is the tests' fake and
   # the task is `VoiceAssistant.TestAsyncTool`, so nothing here reaches a network
   # or needs a key (HARNESS-5).
+  #
+  # Which pending result is said when the call is free is the orchestrator's
+  # decision (ASYNC-6, `specs/orchestrator.md`). The fake model here is given no
+  # `:orchestrator` answer, so it answers that request with a text that is not a
+  # decision and the call falls back to the fixed policy — the oldest result, in
+  # a turn of its own (ORC-9). That fallback is what these tests see; a decision
+  # executed as the model gave it is `orchestrator_test.exs`.
   use ExUnit.Case, async: true
 
   alias VoiceAssistant.{
@@ -47,7 +54,8 @@ defmodule VoiceAssistant.AsyncTest do
     ref = Process.monitor(task)
     refute_receive {:DOWN, ^ref, :process, ^task, _}, 200
 
-    # ASYNC-1, ASYNC-6: its result arrives later, and is a turn of its own.
+    # ASYNC-1, ASYNC-6: its result arrives later, and is a turn of its own — the
+    # fallback's (ORC-9), as this fake model answers no decision.
     send(task, :go)
     assert_receive {:DOWN, ^ref, :process, ^task, :normal}, 2_000
     assert_receive {:fake_llm, {:request, messages, _}}, 2_000
@@ -199,7 +207,7 @@ defmodule VoiceAssistant.AsyncTest do
     refute_receive {:fake_llm, {:request, _, _}}, 200
   end
 
-  test "a result is not spoken over a reply in flight, and is spoken when the call is free (ASYNC-6, ASYNC-7)" do
+  test "a result is not spoken over a reply in flight, and is spoken when the call is free, by the fallback here (ASYNC-6, ASYNC-7, ORC-9)" do
     {id, pid, _session} =
       start_call(
         tools: task_tools(hold: true),
@@ -216,8 +224,10 @@ defmodule VoiceAssistant.AsyncTest do
     await_result_line()
     refute_receive {:fake_llm, {:request, _, _}}, 100
 
-    # The reply ends, and a turn is started for the result: its transcript is
-    # the result (ASYNC-6), and it is what the model is asked with (ASYNC-7).
+    # The reply ends, the orchestrator is asked and answers no decision, and the
+    # fixed policy starts a turn for the result (ASYNC-6, ORC-9): its transcript
+    # is the result, and it is what the model is asked with (ASYNC-7).
+    assert_receive {:fake_llm, {:orchestrator, _, _}}, 2_000
     assert_receive {:voice, {:timing, _}}, 5_000
     messages = await_request(&(List.last(&1).content =~ "answered: the answer"))
     assert %{role: "user"} = List.last(messages)

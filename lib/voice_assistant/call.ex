@@ -19,6 +19,12 @@ defmodule VoiceAssistant.Call do
   that starts a turn for a result only when the call is free (ASYNC-6); and
   silence mode, a hard block on the audio of any reply, which only the user's
   own next turn lifts (ASYNC-9 to ASYNC-13).
+
+  Which pending thing is said, and when, is the call's model's decision
+  (`specs/orchestrator.md`, ORC): when the call is free with something pending,
+  it asks one short request in a process of its own, never on the user's path,
+  and executes the answer — or, when there is none it can read, presents the
+  oldest event or result as it did before (ORC-9).
   """
 
   require Logger
@@ -30,6 +36,7 @@ defmodule VoiceAssistant.Call do
     CallLog,
     Echo,
     Lab,
+    Orchestrator,
     Pipeline,
     Providers,
     Recording,
@@ -216,6 +223,7 @@ defmodule VoiceAssistant.Call do
     # call's to tell, and the ones that arrive while it is up are broadcast to
     # it (MON-10).
     events = if session, do: kept_events(session), else: []
+    {events, pending_seq} = number_pending(events, 0)
 
     if session, do: Phoenix.PubSub.subscribe(VoiceAssistant.PubSub, "session:" <> session)
 
@@ -250,6 +258,14 @@ defmodule VoiceAssistant.Call do
       # MON-10, MON-11: the events of the session's watch no turn has presented
       # yet, oldest first.
       events: events,
+      # ORC-3, ORC-5: how many things have become pending in this call, which
+      # names each one and orders results and events together.
+      pending_seq: pending_seq,
+      # ORC-2: the one orchestrator request outstanding, if any.
+      orchestrator: nil,
+      # ORC-3: when the user last spoke or typed in this call, and what.
+      user_at: nil,
+      last_user: nil,
       # Silence mode, off when the call starts (ASYNC-9), and the phrases that
       # turn it on (ASYNC-11).
       silent?: false,
@@ -325,7 +341,8 @@ defmodule VoiceAssistant.Call do
   def handle_call(:session, _from, state), do: {:reply, state.session, state}
 
   # ASYNC-13: the model asked for quiet.
-  def handle_call(:quiet, _from, state), do: {:reply, :ok, silence(state, true, "tool")}
+  def handle_call(:quiet, _from, state),
+    do: {:reply, :ok, state |> silence(true, "tool") |> settle_orchestrator()}
 
   # VOICE-13: the voices are read from configuration and the call's own settings,
   # so this answers on the call's own process with nothing opened (VOICE-16).
@@ -352,7 +369,10 @@ defmodule VoiceAssistant.Call do
   end
 
   @impl true
-  def handle_cast({:audio, frame}, state), do: {:noreply, frame(state, frame)}
+  # ORC-7: a frame that made the call busy — speech heard, a barge-in — cancels
+  # an orchestrator request outstanding.
+  def handle_cast({:audio, frame}, state),
+    do: {:noreply, state |> frame(frame) |> settle_orchestrator()}
 
   # TURN-19 to TURN-21: a message the user typed is a turn of its own. What is
   # in flight goes first — a reply being spoken stops at once, and an utterance
@@ -361,7 +381,9 @@ defmodule VoiceAssistant.Call do
   # of speech (TURN-21).
   def handle_cast({:text, text}, state) do
     state = if state.state == :idle, do: state, else: interrupt(state, :typed)
-    {:noreply, state |> arm_idle() |> text_turn(text)}
+    # ORC-11: the user's turn is started first; an orchestrator request it made
+    # obsolete is cancelled after it (ORC-7).
+    {:noreply, state |> arm_idle() |> text_turn(text) |> settle_orchestrator()}
   end
 
   def handle_cast(:close, state),
@@ -450,6 +472,15 @@ defmodule VoiceAssistant.Call do
 
   # A task that went down without answering — an exit no tool's rescue caught —
   # has failed (ASYNC-4).
+  # ORC-9: the orchestrator request's process went down without answering —
+  # a failed request.
+  def handle_info(
+        {:DOWN, monitor, :process, _pid, reason},
+        %{orchestrator: %{monitor: monitor}} = state
+      ) do
+    {:noreply, orchestrator_failed(state, "failure", inspect(reason))}
+  end
+
   def handle_info({:DOWN, monitor, :process, _pid, reason}, state) do
     case Enum.find(state.tasks, fn {_ref, task} -> task.monitor == monitor end) do
       nil ->
@@ -461,6 +492,19 @@ defmodule VoiceAssistant.Call do
         {:noreply, task_result(state, task, :failed, {:exit, reason})}
     end
   end
+
+  # ORC-5 to ORC-9: the model answered the outstanding request. An answer to a
+  # request the call cancelled is not this clause's, and is discarded (ORC-7).
+  def handle_info({:orchestrator_answer, ref, result}, %{orchestrator: %{ref: ref}} = state),
+    do: {:noreply, orchestrator_answered(state, result)}
+
+  def handle_info({:orchestrator_answer, _ref, _result}, state), do: {:noreply, state}
+
+  # ORC-9: no decision within `:orchestrator_timeout_ms`.
+  def handle_info({:orchestrator_timeout, ref}, %{orchestrator: %{ref: ref}} = state),
+    do: {:noreply, orchestrator_failed(state, "timeout", "no answer")}
+
+  def handle_info({:orchestrator_timeout, _ref}, state), do: {:noreply, state}
 
   def handle_info(:idle_timeout, state) do
     if state.state == :idle do
@@ -499,6 +543,7 @@ defmodule VoiceAssistant.Call do
       # written, and the results a turn that is not silenced is handed stand in
       # front of its transcript (ASYNC-7).
       |> silence_by(text, "spoken")
+      |> Map.merge(%{user_at: now(), last_user: text})
 
     # The reply was started when the speech ended, before what was said was
     # known: a turn that leaves silence on is a quiet one (ASYNC-10).
@@ -561,7 +606,8 @@ defmodule VoiceAssistant.Call do
   # (MON-14).
   def handle_info({:watch_event, event}, state) do
     {:noreply,
-     %{state | events: state.events ++ [event]}
+     state
+     |> add_event(event)
      |> log("watch", "event", "arrived: #{event.source}", %{
        event: event.source,
        id: event.id,
@@ -824,6 +870,7 @@ defmodule VoiceAssistant.Call do
         state
         |> enter_turn()
         |> silence_by(text, "typed")
+        |> Map.merge(%{user_at: now(), last_user: text})
         |> take_results()
 
       state =
@@ -1012,11 +1059,20 @@ defmodule VoiceAssistant.Call do
         outcome: to_string(outcome)
       })
 
-    result = %{name: task.name, outcome: outcome, text: text, line: line}
+    seq = state.pending_seq + 1
+
+    result = %{
+      name: task.name,
+      outcome: outcome,
+      text: text,
+      line: line,
+      seq: seq,
+      at: now()
+    }
 
     figures = %{event: "result", name: task.name, id: task.id, outcome: to_string(outcome)}
 
-    %{state | results: state.results ++ [result]}
+    %{state | results: state.results ++ [result], pending_seq: seq}
     |> log("task", "task", "#{outcome} #{task.name}: #{inspect(text)}", figures)
     |> maybe_present()
   end
@@ -1034,20 +1090,17 @@ defmodule VoiceAssistant.Call do
     {texts, %{state | results: [], turn_lines: state.turn_lines ++ lines}}
   end
 
-  # ASYNC-6, ASYNC-9: the output policy. A turn is started for the oldest pending
-  # result — or, first, for the oldest event of the session's watch (MON-10) —
-  # only when nothing else is going on: silence mode off, no speech being
-  # collected or heard, no reply in flight. What a turn is started with is that
-  # turn's transcript, so it is answered, spoken and interrupted as any turn is
-  # (ASYNC-8, MON-14).
-  defp maybe_present(%{events: [_ | _]} = state) do
-    if free?(state), do: present_event(state), else: state
-  end
-
-  defp maybe_present(%{results: []} = state), do: state
+  # ASYNC-6, ASYNC-9, ORC-1, ORC-2: the output policy. When nothing else is
+  # going on — silence mode off, no speech being collected or heard, no reply in
+  # flight — and something is pending, the call asks its model what to say now,
+  # once per opportunity: this is called when the call becomes free and when
+  # something becomes pending, and does nothing while a request is outstanding.
+  # What a decision starts is a turn as any other (ASYNC-8, MON-14, ORC-10).
+  defp maybe_present(%{events: [], results: []} = state), do: state
+  defp maybe_present(%{orchestrator: %{}} = state), do: state
 
   defp maybe_present(state) do
-    if free?(state), do: present(state), else: state
+    if free?(state), do: orchestrate(state), else: state
   end
 
   defp free?(state) do
@@ -1055,24 +1108,268 @@ defmodule VoiceAssistant.Call do
       state.state in [:idle, :listening] and state.stt == nil and not VAD.speaking?(state.vad)
   end
 
-  # MON-12: an event is presented once. What a call presents leaves the pending
-  # events and the session's kept ones, so neither a later turn nor a later call
-  # says it again.
-  defp present_event(state) do
-    [event | rest] = state.events
+  ## the orchestrator (specs/orchestrator.md, ORC)
+
+  # ORC-1, ORC-3, ORC-4, ORC-11, ORC-12: the request is the call's own model
+  # (PROV-6), offered no tools, in a process under the call's supervisor — not
+  # an utterance, so it is no reply in flight, writes nothing to the transcript
+  # and produces no audio — and the call holds its deadline rather than waiting
+  # on it. A call that runs no model has nobody to ask: the fixed policy.
+  defp orchestrate(state) do
+    items = pending_items(state)
+    snapshot = Orchestrator.snapshot(items, situation(state), state.voice)
 
     state =
-      %{state | events: rest}
-      |> enter_turn()
-      |> Map.update!(:turn_lines, &(&1 ++ List.wrap(event[:line])))
-      |> drop_event(event)
-      |> log("watch", "event", "presented: #{event.source}", %{
-        event: event.source,
-        id: event.id,
-        chat: event.chat
+      log(state, "orchestrator", "request", "asked about #{length(items)} pending", %{
+        snapshot: snapshot,
+        pending: length(items)
       })
 
-    {:ok, pid, ref} = start_utterance(state, transcript: event.text)
+    if :llm in state.stages and state.llm_provider do
+      start_orchestrator(state, snapshot)
+    else
+      orchestrator_fallback(state, now(), "failure", "this call runs no model")
+    end
+  end
+
+  defp start_orchestrator(state, snapshot) do
+    owner = self()
+    ref = make_ref()
+    provider = state.llm_provider
+    settings = state.llm_settings
+    messages = Orchestrator.messages(snapshot, state.voice)
+
+    run = fn ->
+      send(owner, {:orchestrator_answer, ref, Orchestrator.ask(provider, messages, settings)})
+    end
+
+    {:ok, pid} =
+      DynamicSupervisor.start_child(state.sup, %{
+        id: ref,
+        start: {Task, :start_link, [run]},
+        restart: :temporary
+      })
+
+    timeout = Orchestrator.timeout_ms(state.voice)
+
+    %{
+      state
+      | orchestrator: %{
+          ref: ref,
+          pid: pid,
+          monitor: Process.monitor(pid),
+          timer: Process.send_after(self(), {:orchestrator_timeout, ref}, timeout),
+          at: now(),
+          snapshot: snapshot
+        }
+    }
+  end
+
+  # ORC-7: a request outstanding when the call stops being free is cancelled —
+  # its process is killed, not waited for, so the user's turn that made the call
+  # busy is never held by it — and what it would have answered is discarded.
+  defp settle_orchestrator(%{orchestrator: nil} = state), do: state
+
+  defp settle_orchestrator(state) do
+    if free?(state) do
+      state
+    else
+      %{at: at} = state.orchestrator
+
+      state
+      |> end_orchestrator(kill: true)
+      |> log("orchestrator", "cancelled", "request cancelled: the call is busy", %{
+        ms: now() - at
+      })
+    end
+  end
+
+  # The outstanding request is over: its deadline and its monitor go with it,
+  # and its process too when it has not ended on its own.
+  defp end_orchestrator(state, opts \\ []) do
+    %{pid: pid, timer: timer, monitor: monitor} = state.orchestrator
+    Process.cancel_timer(timer)
+    Process.demonitor(monitor, [:flush])
+    if opts[:kill], do: Process.exit(pid, :kill)
+    %{state | orchestrator: nil}
+  end
+
+  # ORC-5, ORC-6, ORC-7, ORC-8, ORC-9: the answer is read against the snapshot it
+  # was asked with. A call no longer free executes nothing (ORC-7); an answer
+  # that is not a decision, or a request that failed, is the fixed policy
+  # (ORC-9).
+  defp orchestrator_answered(state, result) do
+    %{at: at, snapshot: snapshot} = state.orchestrator
+    state = end_orchestrator(state)
+
+    cond do
+      not free?(state) ->
+        log(state, "orchestrator", "cancelled", "decision discarded: the call is busy", %{
+          ms: now() - at
+        })
+
+      true ->
+        case result do
+          {:ok, text} ->
+            case Orchestrator.decision(text, snapshot) do
+              {:ok, decision} -> execute(state, decision, at)
+              {:error, why} -> orchestrator_fallback(state, at, "malformed", why)
+            end
+
+          {:error, reason} ->
+            orchestrator_fallback(state, at, "failure", inspect(reason))
+        end
+    end
+  end
+
+  # ORC-9: a request that timed out or went down without answering.
+  defp orchestrator_failed(state, cause, detail) do
+    %{at: at} = state.orchestrator
+    state = end_orchestrator(state, kill: true)
+
+    if free?(state),
+      do: orchestrator_fallback(state, at, cause, detail),
+      else: state
+  end
+
+  # ORC-5, ORC-6, ORC-8, ORC-12: the things the decision names that are still
+  # pending are presented, in one turn, in the order they became pending; a
+  # decision of none — or of only things no longer pending — starts no turn.
+  defp execute(state, decision, at) do
+    items = pending_items(state)
+    chosen = Orchestrator.choose(decision.present, items)
+    skipped = decision.present -- Enum.map(chosen, & &1.id)
+    ids = Enum.join(decision.present, ", ")
+    text = if ids == "", do: "present nothing yet", else: "present #{ids}"
+
+    state =
+      log(state, "orchestrator", "decision", text, %{
+        present: decision.present,
+        skipped: if(skipped == [], do: nil, else: skipped),
+        reason: decision.reason,
+        ms: now() - at
+      })
+
+    present_items(state, chosen)
+  end
+
+  # ORC-9, ORC-12: the fixed policy — the oldest watch event, else the oldest
+  # pending result, in a turn of its own — and the cause that brought it on.
+  defp orchestrator_fallback(state, at, cause, detail) do
+    item = state |> pending_items() |> Orchestrator.fallback()
+
+    state =
+      log(state, "orchestrator", "decision", "fallback (#{cause}): #{detail}", %{
+        present: if(item, do: [item.id], else: []),
+        fallback: cause,
+        reason: detail,
+        ms: now() - at
+      })
+
+    present_items(state, List.wrap(item))
+  end
+
+  # The pending things as the orchestrator sees them (ORC-3): results and
+  # events together, in the order they became pending.
+  defp pending_items(state) do
+    results =
+      Enum.map(state.results, fn result ->
+        %{
+          id: "result-#{result.seq}",
+          kind: "result",
+          from: result.name,
+          at: result.at,
+          text: result.text,
+          seq: result.seq
+        }
+      end)
+
+    events =
+      Enum.map(state.events, fn event ->
+        %{
+          id: "event-#{event.seq}",
+          kind: "event",
+          from: event[:source],
+          at: event.at,
+          text: event.text,
+          seq: event.seq
+        }
+      end)
+
+    Enum.sort_by(results ++ events, & &1.seq)
+  end
+
+  # ORC-3: the call's situation — when the user last spoke, what they said, and
+  # what the assistant last replied.
+  defp situation(state) do
+    last_reply =
+      (state.history ++ Pipeline.history(state.turn_lines))
+      |> Enum.reverse()
+      |> Enum.find_value(fn
+        %{role: "assistant", content: text} when is_binary(text) and text != "" -> text
+        _ -> nil
+      end)
+
+    %{now: now(), user_at: state.user_at, last_user: state.last_user, last_reply: last_reply}
+  end
+
+  # MON-10: an event that arrived while the call is up joins the pending ones,
+  # named and stamped as it became pending (ORC-3).
+  defp add_event(state, event) do
+    {[event], seq} = number_pending([event], state.pending_seq)
+    %{state | events: state.events ++ [event], pending_seq: seq}
+  end
+
+  defp number_pending(events, seq) do
+    at = now()
+
+    Enum.map_reduce(events, seq, fn event, seq ->
+      {Map.merge(event, %{seq: seq + 1, at: at}), seq + 1}
+    end)
+  end
+
+  # ORC-5: one turn presents what was chosen — its transcript the text each is
+  # presented with, in the order they became pending — and each leaves the
+  # pending results or events as a presented one does (ASYNC-7, MON-12): its
+  # line joins the turn's, and an event leaves the session's kept ones.
+  defp present_items(state, []), do: state
+
+  defp present_items(state, items) do
+    seqs = MapSet.new(items, & &1.seq)
+    {results, rest_results} = Enum.split_with(state.results, &MapSet.member?(seqs, &1.seq))
+    {events, rest_events} = Enum.split_with(state.events, &MapSet.member?(seqs, &1.seq))
+
+    presented = Enum.sort_by(results ++ events, & &1.seq)
+
+    state =
+      %{state | results: rest_results, events: rest_events}
+      |> enter_turn()
+      |> Map.update!(
+        :turn_lines,
+        &(&1 ++ Enum.flat_map(presented, fn p -> List.wrap(p[:line]) end))
+      )
+
+    state =
+      Enum.reduce(presented, state, fn
+        %{outcome: outcome, name: name}, state ->
+          log(state, "task", "task", "presented #{name}", %{
+            event: "presented",
+            name: name,
+            outcome: to_string(outcome)
+          })
+
+        event, state ->
+          state
+          |> drop_event(event)
+          |> log("watch", "event", "presented: #{event.source}", %{
+            event: event.source,
+            id: event.id,
+            chat: event.chat
+          })
+      end)
+
+    transcript = presented |> Enum.map(& &1.text) |> Pipeline.presented()
+    {:ok, pid, ref} = start_utterance(state, transcript: transcript)
     %{state | utterance: ref, utterance_pid: pid}
   end
 
@@ -1101,23 +1398,6 @@ defmodule VoiceAssistant.Call do
     state.events
     |> Enum.map(&Map.take(&1, [:id, :at, :source, :chat, :text]))
     |> then(&Session.keep_events(state.session, &1))
-  end
-
-  defp present(state) do
-    [result | rest] = state.results
-
-    state =
-      %{state | results: rest}
-      |> enter_turn()
-      |> Map.update!(:turn_lines, &(&1 ++ List.wrap(result.line)))
-      |> log("task", "task", "presented #{result.name}", %{
-        event: "presented",
-        name: result.name,
-        outcome: to_string(result.outcome)
-      })
-
-    {:ok, pid, ref} = start_utterance(state, transcript: result.text)
-    %{state | utterance: ref, utterance_pid: pid}
   end
 
   ## silence mode (ASYNC-9 to ASYNC-13)

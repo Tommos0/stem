@@ -144,7 +144,12 @@ shape is backward compatible and needs no migration.
   turn is interrupted as any turn is; a quiet phrase and the `quiet` tool silence
   the call, a typed message lifts it; a task past its deadline is stopped and
   presented as a timeout; and the log and transcript lines of a task and of
-  silence mode.
+  silence mode. Which result is said, and when, is the orchestrator's: the fake
+  model here answers no decision, so what these tests see is its fallback, the
+  oldest result in a turn of its own (ORC-9).
+- `test/voice_assistant/orchestrator_test.exs` (ASYNC-6) — the clause ASYNC-6
+  gained: the result presented, or left pending, as the orchestrator's decision
+  says, the oldest when the decision fails, and only when the call is free.
 - `test/voice_assistant/pipeline_test.exs` (ASYNC-7) — a turn's request carries
   the results it was handed in front of its transcript, and a `task` final in a
   transcript is read back as what the model was handed.

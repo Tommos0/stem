@@ -5,21 +5,35 @@ What was decided while implementing phases 2 and 4 of
 ASYNC), with no one to ask. Each entry: the question, the answer chosen, and
 what the other answer would have cost.
 
+## Implemented since
+
+- **Phase 1 — one orchestrator LLM.** No longer out of scope:
+  `specs/orchestrator.md` (ORC-1 to ORC-12, Implemented). When the call is free
+  and a result or watch event is pending, the call asks its own model one short
+  request — a bounded snapshot of what is pending and the call's situation, no
+  tools — in a process of its own, cancelled the moment the call is busy, and
+  executes the answer: one pending thing, several in one turn, or nothing yet.
+  An answer that does not come within `:orchestrator_timeout_ms`, cannot be
+  read, or names an id it was not shown, and a request that fails, fall back to
+  the fixed policy `maybe_present/1` used to be — the oldest event, else the
+  oldest result, in a turn of its own (ORC-9). ASYNC-6 and MON-10 now defer to
+  it. A decision of nothing yet waits for the next opportunity — the call
+  becoming free again, or something new pending — or for the user's next turn;
+  nothing re-asks on a timer.
+
 ## Out of scope, left for later phases
 
-- **Phase 1 — one orchestrator LLM.** The call's model is still the per-turn
-  model of `specs/pipeline.md`; the output policy is fixed code in
-  `VoiceAssistant.Call` (`maybe_present/1`), not a model's decision. Drafted as
-  `specs/orchestrator.md` (ORC, Status: Draft): one request to the call's model
-  per opportunity decides what is presented, with today's policy as its
-  fallback.
 - **Phase 3 — agents ask questions** (`AgentNeedsInput`). A task can only answer,
   fail or time out; Elia's "I am waiting for you" comes back as an answer text,
   and the user replies by calling `ask_elia` again.
 - **Phase 5 — topics, conversation stack, interaction queue, task registry.**
   Tasks are a map on the call; nothing lets the model list or query them.
-- **Phase 6 — LLM-directed priority, deferral, combining.** Results are
-  presented oldest first, one per turn, every one of them.
+- **Phase 6 — LLM-directed priority, deferral, combining, beyond one
+  decision.** Each opportunity's decision chooses which pending things are said
+  now and may combine several in one turn (phase 1, above); deferring a result
+  across opportunities or to a time of the model's choosing, recognising and
+  resuming topics, and speaking with nothing pending are still out
+  (`specs/orchestrator.md`, Out of scope).
 - Silence kinds beyond on/off (`listening_only`, `paused`, `do_not_disturb`), and
   "only interrupt me when it is urgent".
 - Stopping or querying a running task; a task survives only as long as its call.
@@ -57,6 +71,8 @@ what the other answer would have cost.
    the oldest one; a user's turn takes all that are pending. *Other answer:* one
    turn for everything pending — fewer turns, but the transcript of a result
    turn would no longer be one result (ASYNC-6 as written).
+   *Since phase 1:* the orchestrator's decision may present several in one
+   turn (ORC-5); one per turn, oldest first, is now its fallback (ORC-9).
 
 6. **Does a silenced turn still ask the model?** Yes. "Wees stil en vraag Elia
    …" still reaches Elia; the reply's text is written, its audio is not. And a

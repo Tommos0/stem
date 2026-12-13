@@ -324,11 +324,16 @@ defmodule VoiceAssistant.MonitorTest do
     assert %{"chat" => "chat-1"} = Session.watch(session)
 
     # The next call of the session starts it again, from the same point (MON-5):
-    # what the caller was told is not told again, and what came after is.
+    # what the caller was told is not told again, and what came after is. Its
+    # stages are the fakes, so presenting the event — and the orchestrator
+    # request before it (ORC-1) — reaches no vendor (HARNESS-5).
     {:ok, _call} =
       VoiceAssistant.Call.start("call-#{System.unique_integer([:positive])}", self(),
         session: session,
-        tools: Keyword.put(settings, :elia_monitor_ms, 20)
+        tools: Keyword.put(settings, :elia_monitor_ms, 20),
+        stt: FakeSTT.defaults(),
+        llm: FakeLLM.defaults(),
+        tts: FakeTTS.defaults()
       )
 
     assert :ok = await(fn -> if(Watch.watching?(session), do: :ok, else: nil) end)
@@ -349,7 +354,11 @@ defmodule VoiceAssistant.MonitorTest do
 
   ## MON-10 to MON-15: an event in the conversation
 
-  test "an event that arrives while a call is up is presented in a turn of its own (MON-10, MON-15, MON-18)" do
+  # MON-10: when an event is presented is the orchestrator's decision
+  # (`specs/orchestrator.md`); this fake model answers none it can read, so the
+  # event is presented by the fallback, the oldest event in a turn of its own
+  # (ORC-9). A decision executed as given is `orchestrator_test.exs`.
+  test "an event that arrives while a call is up is presented in a turn of its own by the fallback (MON-10, MON-15, MON-18, ORC-9)" do
     {_id, _pid, session} = start_call()
 
     line = event_line("the deploy finished")
@@ -358,8 +367,16 @@ defmodule VoiceAssistant.MonitorTest do
     Phoenix.PubSub.broadcast(VoiceAssistant.PubSub, "session:" <> session, {:watch_event, event})
 
     # MON-18: the page is told, and MON-15: the model is asked with the event's
-    # text as the turn's transcript.
+    # text as the turn's transcript — once the orchestrator was asked (ORC-1)
+    # and its answer fell back (ORC-9).
     assert_receive {:voice, {:log, %{source: "watch", kind: "event"}}}, 2_000
+    assert_receive {:fake_llm, {:orchestrator, _, _}}, 2_000
+
+    assert_receive {:voice,
+                    {:log,
+                     %{source: "orchestrator", kind: "decision", figures: %{"fallback" => _}}}},
+                   2_000
+
     assert_receive {:fake_llm, {:request, messages, _}}, 5_000
     assert %{role: "user", content: text} = List.last(messages)
     assert text =~ "the deploy finished"

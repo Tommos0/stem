@@ -21,11 +21,29 @@ defmodule VoiceAssistant.FakeLLM do
   # - `:notify` — a pid to send `{:fake_llm, {:request, messages, task}}` to,
   #   and `{:fake_llm, {:tools, tools}}` with the schemas the request offered
   #   when it offered any (TOOL-1)
+  # - `:orchestrator` — how an orchestrator request is answered
+  #   (`specs/orchestrator.md`, ORC). The fake tells it from a turn by its
+  #   messages (`VoiceAssistant.Orchestrator.request?/1`, the snapshot as the last
+  #   message), and none of the options above applies to it: it is answered at
+  #   once, and `:notify` is sent `{:fake_llm, {:orchestrator, messages, task}}`
+  #   for it instead of a `:request`, so a test that counts a turn's requests
+  #   does not count it. The answer is
+  #   - not given — a text that is not a decision, so the call falls back to the
+  #     fixed policy (ORC-9), as every test written before ORC expects
+  #   - `{:fixture, name}` — the decision checked in as
+  #     `test/fixtures/orchestrator/<name>`, written as it is
+  #   - a string — that text, written as it is
+  #   - a function — of the snapshot, decoded, answering the text
+  #   - `{:delay, ms, answer}` — `answer`, after `ms`
+  #   - `:never` — no answer at all
+  #   - `{:error, reason}` — the request fails
 
   @behaviour VoiceAssistant.Chat.LLM
 
   alias VoiceAssistant.Chat.LLM.Stream
-  alias VoiceAssistant.Providers
+  alias VoiceAssistant.{Orchestrator, Providers}
+
+  @decisions Path.expand("../fixtures/orchestrator", __DIR__)
 
   @impl true
   def defaults do
@@ -56,6 +74,44 @@ defmodule VoiceAssistant.FakeLLM do
   # The request, as a vendor's would be: it is handed the context the pipeline
   # built and answers with the stage's own end.
   defp answer(messages, settings, emit) do
+    if Orchestrator.request?(messages) do
+      orchestrate(messages, settings, emit)
+    else
+      turn(messages, settings, emit)
+    end
+  end
+
+  defp orchestrate(messages, settings, emit) do
+    if is_pid(settings[:notify]),
+      do: send(settings[:notify], {:fake_llm, {:orchestrator, messages, self()}})
+
+    decide(Keyword.get(settings, :orchestrator), messages, emit)
+  end
+
+  defp decide(nil, _messages, emit), do: say("Not a decision.", emit)
+
+  defp decide({:fixture, name}, _messages, emit),
+    do: @decisions |> Path.join(name) |> File.read!() |> say(emit)
+
+  defp decide(text, _messages, emit) when is_binary(text), do: say(text, emit)
+
+  defp decide(fun, messages, emit) when is_function(fun, 1),
+    do: messages |> Orchestrator.snapshot_of() |> fun.() |> say(emit)
+
+  defp decide({:delay, ms, answer}, messages, emit) do
+    Process.sleep(ms)
+    decide(answer, messages, emit)
+  end
+
+  defp decide(:never, _messages, _emit), do: block_forever()
+  defp decide({:error, reason}, _messages, _emit), do: {:error, reason}
+
+  defp say(text, emit) do
+    emit.({:delta, text})
+    {:ok, :stop}
+  end
+
+  defp turn(messages, settings, emit) do
     notify(settings, messages)
 
     cond do

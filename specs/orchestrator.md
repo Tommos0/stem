@@ -1,6 +1,6 @@
 # One orchestrator decides what is presented
 
-Status: Draft
+Status: Implemented
 
 The call decides on its own when a background result or an event of the
 session's watch is spoken (`specs/async-conversation.md`, ASYNC;
@@ -153,7 +153,25 @@ this change has none. Both shapes are backward compatible and need no migration.
 
 ## Tests
 
-- No test: ORC-1, ORC-2, ORC-5, ORC-6, ORC-7, ORC-8, ORC-10, ORC-11 — Draft, not implemented; when it is, a call test against a fake model replaying a checked-in decision (HARNESS) will show one request per opportunity and none while busy or silent, a decision of one, several or none executed as said, a stale id skipped, a request cancelled and its late answer dropped when the user speaks, a turn from a decision interrupted as any turn, and a user's turn that does not wait on a request.
-- No test: ORC-3, ORC-4 — Draft, not implemented; a unit test of the snapshot and request will show the item and text bounds, the count beyond them, and no tools offered.
-- No test: ORC-9 — Draft, not implemented; the call test will show a slow fake model, a malformed answer, an unknown id and a failing model each falling back to the oldest event, else the oldest result.
-- No test: ORC-12 — Draft, not implemented; the call test will read the log lines and record lines of a request, its decision and a fallback with its cause.
+- `test/voice_assistant/orchestrator_test.exs` (ORC-1, ORC-2, ORC-3, ORC-4,
+  ORC-5, ORC-6, ORC-7, ORC-8, ORC-9, ORC-10, ORC-11, ORC-12) — the snapshot's
+  item and text bounds, the count beyond them and the call's situation; the
+  request as the configured prompt and the snapshot, with no tools offered; an
+  answer read as a decision only when it names ids the snapshot held, a fence
+  around it tolerated; a decision's ids still pending chosen in the order they
+  became pending, the rest skipped; the fixed policy as the oldest event, else
+  the oldest result. Against the fake model answering with decisions checked in
+  under `test/fixtures/orchestrator/` (HARNESS): one request per opportunity
+  and none while a reply is in flight; a decision of none starting no turn and
+  asking nothing more, its result handed to the user's next turn; a decision of
+  two events told in one turn, oldest first, and one of a result; a request
+  cancelled, its process gone and its answer never executed when the user types
+  or speaks, the typed turn not waiting on it; a timeout, a malformed answer, an
+  unknown id and a failed request each falling back to the oldest event; a turn
+  from a decision spoken, written and interrupted; no transcript line and no
+  turn for a request; and the log and record lines of a request, its decision
+  and a fallback with its cause.
+- `test/voice_assistant/async_test.exs` (ORC-9) — with no decision the fake
+  model can give, a pending result is presented by the fallback once the call is
+  free.
+- `test/voice_assistant/monitor_test.exs` (ORC-9) — the same for a watch event.

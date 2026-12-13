@@ -16,7 +16,9 @@ defmodule VoiceAssistant.Fixtures do
   def names do
     @fixtures
     |> File.ls!()
-    |> Enum.filter(&File.dir?(Path.join(@fixtures, &1)))
+    # A case is a directory with a `case.json`: `orchestrator/` holds the
+    # decisions the fake model answers with, and is not one.
+    |> Enum.filter(&File.exists?(Path.join([@fixtures, &1, "case.json"])))
     |> Enum.sort()
   end
 

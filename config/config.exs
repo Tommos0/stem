@@ -157,7 +157,37 @@ config :voice_assistant, :voice,
     "quiet",
     "be quiet",
     "stay quiet"
-  ]
+  ],
+  # One orchestrator decides what is presented (`specs/orchestrator.md`, ORC):
+  # when the call is free and a background result or a watch event is pending,
+  # the call's own model is asked once what to say now. How long its decision
+  # is waited for before the oldest event, else the oldest result, is presented
+  # anyway (ORC-9). The request is not on the path from the user's speech to the
+  # first audio (LAT-1) — it is made only while nobody speaks and is cancelled
+  # the moment someone does (ORC-7) — so this bounds how late a result is
+  # spoken, not how fast a reply is; a short JSON answer takes a vendor about a
+  # second.
+  orchestrator_timeout_ms: 4_000,
+  # How many pending things one request's snapshot lists, oldest first, and how
+  # much of each text — and of the last user turn and reply — it carries
+  # (ORC-3): the snapshot is tokens on every opportunity, and the start of a
+  # result is what says what it is about.
+  orchestrator_max_items: 5,
+  orchestrator_text_chars: 400,
+  # What the model is told it decides (ORC-4): what to tell the user now, of the
+  # pending things listed, several together when they belong together, nothing
+  # yet being a valid answer, and the JSON it answers in.
+  orchestrator_prompt: """
+  You decide what a voice assistant tells its user now. The user is not \
+  speaking and the assistant is not speaking. The snapshot lists things that \
+  are waiting to be told — results of background tasks and news from a \
+  watched chat — with how long each has waited, and what the user and the \
+  assistant last said. Choose which of them to tell the user now. Several may \
+  be told together when they belong together. Telling nothing yet is a valid \
+  answer: what is not told now is told later. Answer with JSON only, of the \
+  shape {"present": [ids], "reason": "one short sentence"}, naming only ids \
+  from the snapshot.\
+  """
 
 # Each stage's own budget for LAT-4 is the share its own provider declares,
 # so it travels with the provider a stage is pointed at rather than with the

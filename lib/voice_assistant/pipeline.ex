@@ -108,6 +108,14 @@ defmodule VoiceAssistant.Pipeline do
     end
   end
 
+  @doc """
+  The transcript of a turn that presents several pending things at once
+  (ORC-5): the text each is presented with (ASYNC-7, MON-15), in the order they
+  became pending, a paragraph each. A turn of one is that one's text.
+  """
+  @spec presented([String.t()]) :: String.t()
+  def presented(texts), do: Enum.join(texts, "\n\n")
+
   defp task_arguments(arguments) when arguments in [nil, "", "{}"], do: ""
   defp task_arguments(arguments) when is_binary(arguments), do: " with #{arguments}"
   defp task_arguments(arguments), do: " with #{inspect(arguments)}"
