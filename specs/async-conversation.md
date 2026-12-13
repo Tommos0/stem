@@ -36,10 +36,12 @@ a turn nobody hears.
   in the order the results arrive.
 - **ASYNC-5** A pending result is written to the session's transcript when it
   arrives, as a final carrying its text with `input` as `task`.
-- **ASYNC-6** The call starts a turn of its own for the oldest pending result
-  when silence mode is off, no speech is being collected, the detector is not
-  hearing speech and no reply is in flight; the result is that turn's
-  transcript.
+- **ASYNC-6** The call starts a turn of its own for a pending result only when
+  silence mode is off, no speech is being collected, the detector is not hearing
+  speech and no reply is in flight; which result, and whether one is presented
+  now, is decided by the orchestrator (`specs/orchestrator.md`, ORC-1, ORC-5,
+  ORC-6), and is the oldest when its decision fails (ORC-9); the result is that
+  turn's transcript.
 - **ASYNC-7** A pending result is handed to the model with the next turn the
   call takes with silence mode off — the one started for it, or the user's
   next, spoken or typed — and leaves the pending results then, so a result is
@@ -88,13 +90,15 @@ a turn nobody hears.
 
 ## Out of scope
 
-- A single orchestrator model that decides what to present and when (phase 1
-  and phase 6 of the design): the call's policy is fixed code, and the model only
+- The rest of phase 6 of the design — deferral, priority and speaking with
+  nothing pending: which pending thing is presented and when is one decision of
+  the call's model per opportunity (`specs/orchestrator.md`, ORC), and the model
   words what it is handed.
 - An agent asking the user a question through the call (phase 3).
 - Topics, a conversation stack, an interaction queue and a task registry the
   model can read (phase 5).
-- Priority between simultaneous results: they are presented oldest first.
+- Priority between simultaneous results beyond what one orchestrator decision
+  gives (ORC-5): its fallback presents them oldest first (ORC-9).
 - Telling a result that is no longer relevant from one that is: every result is
   presented once.
 - Lifting silence mode by anything other than the user's own next turn, and any

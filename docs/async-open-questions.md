@@ -9,7 +9,10 @@ what the other answer would have cost.
 
 - **Phase 1 — one orchestrator LLM.** The call's model is still the per-turn
   model of `specs/pipeline.md`; the output policy is fixed code in
-  `VoiceAssistant.Call` (`maybe_present/1`), not a model's decision.
+  `VoiceAssistant.Call` (`maybe_present/1`), not a model's decision. Drafted as
+  `specs/orchestrator.md` (ORC, Status: Draft): one request to the call's model
+  per opportunity decides what is presented, with today's policy as its
+  fallback.
 - **Phase 3 — agents ask questions** (`AgentNeedsInput`). A task can only answer,
   fail or time out; Elia's "I am waiting for you" comes back as an answer text,
   and the user replies by calling `ask_elia` again.
@@ -104,9 +107,12 @@ what the other answer would have cost.
 14. **A result that arrives during a reply that is then silenced.** Kept
     pending; presented after silence is lifted, in the turn that lifts it.
 
+15. **The bare words "stil" and "quiet".** Settled by the user: they stay in
+    `:quiet_phrases` as configured, and the matching rule of decision 9 is left
+    as it is.
+
 ## Open questions for the user
 
-- Should the bare words "stil" and "quiet" stay in `:quiet_phrases`?
 - Should a result that has waited a long time (say, through a long silence) be
   dropped or summarised rather than presented?
 - Should tasks belong to the session, so a result that arrives after the call

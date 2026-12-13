@@ -50,8 +50,10 @@ once and is presented once, where an event arrives for as long as the watch runs
   `event`, naming its source — `news` or `update` — the chat it is about, and the
   text the model is handed (CONV-2).
 - **MON-10** An event that arrives while a call of the session is up is handed to
-  that call as a pending event, and the call presents it in a turn of its own,
-  oldest first, as it presents a background result (ASYNC-6, ASYNC-7, ASYNC-8).
+  that call as a pending event, and the call presents it as it presents a
+  background result (ASYNC-6, ASYNC-7, ASYNC-8): when and with what else is
+  decided by the orchestrator (`specs/orchestrator.md`, ORC-5, ORC-6), and when
+  its decision fails, the oldest event is presented in a turn of its own (ORC-9).
 - **MON-11** An event that arrives with no call of the session up is kept in the
   session's directory, and the next call in that session takes the kept events
   when it starts and presents them as its own.
@@ -132,8 +134,9 @@ skipped by a reader that does not know it.
   active topic: the topic is the conversation the caller is having (ELIA-12).
 - Presenting an event while the call is busy: not over the user, not over a reply
   in flight (ASYNC-6, ASYNC-14).
-- The model deciding which event to present, in what order or whether to (phase 1
-  and phase 6 of the design): the call's policy stays fixed code, oldest first.
+- The rest of phase 6 of the design — deferring an event across opportunities,
+  or speaking with nothing pending: which pending events are presented now is
+  one orchestrator decision per opportunity (`specs/orchestrator.md`, ORC).
 - An event the caller has missed being replayed beyond the next call in its
   session: what is kept is presented by the next call, and after that it is the
   transcript's.
