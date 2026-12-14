@@ -37,6 +37,38 @@ defmodule VoiceAssistantWeb.PageControllerTest do
     File.write!(Path.join(dir, "events.ndjson"), body)
   end
 
+  # A line appended to a record that already holds some, in the order the call
+  # wrote them (REC-6).
+  defp append_record(id, call, events) do
+    dir = Recording.dir(id, call)
+    File.mkdir_p!(dir)
+
+    body =
+      Enum.map_join(events, fn {ms, at, source, kind, text} ->
+        line = Session.line(call, ms, kind, %{"at" => at, "source" => source, "text" => text})
+        [Jason.encode!(line), "\n"]
+      end)
+
+    File.write!(Path.join(dir, "events.ndjson"), body, [:append])
+  end
+
+  # A request, as the record keeps it (REC-9, REC-17): the messages the model was
+  # asked with, with the provider, the model and the tools it offered.
+  defp request(id, call, {ms, at, source}, figures) do
+    dir = Recording.dir(id, call)
+    File.mkdir_p!(dir)
+
+    line =
+      Session.line(call, ms, "request", %{
+        "at" => at,
+        "source" => source,
+        "text" => "request, #{length(figures["messages"] || [])} messages",
+        "figures" => figures
+      })
+
+    File.write!(Path.join(dir, "events.ndjson"), [Jason.encode!(line), "\n"], [:append])
+  end
+
   # SESS-17, SESS-20: both call pages carry the text box a message is typed in,
   # directly under the microphone — above what the session has said and this
   # call's conversation — so a message can be typed with the microphone off.
@@ -189,6 +221,90 @@ defmodule VoiceAssistantWeb.PageControllerTest do
     {end_at, _} = :binary.match(html, "call end · 1")
     assert start_at < turn_at
     assert turn_at < end_at
+  end
+
+  # VIEW-13, VIEW-14, VIEW-15, VIEW-17: the requests a turn's model was asked
+  # with are a block of their own, folded away, each showing every message it
+  # carried in the order it carried them and the provider, the model and the
+  # tools it offered; and a request the call made outside a turn is in the call's
+  # own block.
+  test "a session's page shows the requests the model was asked with (VIEW-13, VIEW-14, VIEW-15, VIEW-17)",
+       %{conn: conn} do
+    id = Session.begin()
+    call = "call-a"
+    at = "2050-04-01T12:00:00.000Z"
+
+    Session.append(
+      id,
+      Session.line(call, 0, "final", %{"at" => at, "transcript" => "what time is it"})
+    )
+
+    Session.append(
+      id,
+      Session.line(call, 900, "reply", %{"at" => at, "text" => "Nearly noon."})
+    )
+
+    record(id, call, [{0, at, "call", "call_start", "the call started"}])
+
+    request(id, call, {120, at, "llm"}, %{
+      "provider" => "VoiceAssistant.Chat.LLM.Groq",
+      "model" => "llama-3.1-8b",
+      "tools" => [%{"function" => %{"name" => "clock"}}],
+      "messages" => [
+        %{"role" => "system", "content" => "You are a voice assistant."},
+        %{"role" => "user", "content" => "what time is it"},
+        %{
+          "role" => "assistant",
+          "content" => nil,
+          "tool_calls" => [
+            %{"id" => "call_1", "function" => %{"name" => "clock", "arguments" => "{}"}}
+          ]
+        },
+        %{"role" => "tool", "tool_call_id" => "call_1", "content" => "12:00"}
+      ]
+    })
+
+    append_record(id, call, [{900, at, "call", "call_end", "idle timeout"}])
+
+    # A request the call made outside a turn — after the call's end, so that it
+    # is the call's own block and no turn's (VIEW-4): the orchestrator's (ORC-12,
+    # VIEW-17), whose record kept no messages before it kept any.
+    request(id, call, {1_000, "2050-04-01T12:00:01.000Z", "orchestrator"}, %{"pending" => 0})
+
+    html = html_response(get(conn, ~p"/sessions/#{id}"), 200)
+
+    # VIEW-13, VIEW-15: the turn's requests are a block of its own, saying how
+    # many it holds and folded away like the rest.
+    assert html =~ ~s(data-block="requests")
+    assert html =~ "requests · 1"
+
+    # VIEW-14: every message, in the order it carried them, with the role of
+    # each and what it carried.
+    assert html =~ "You are a voice assistant."
+    assert html =~ "what time is it"
+    assert html =~ ~s(data-message="system")
+    assert html =~ ~s(data-message="user")
+    assert html =~ ~s(data-message="assistant")
+    assert html =~ ~s(data-message="tool")
+    assert html =~ "clock({})"
+    assert html =~ "call_1"
+    assert html =~ "12:00"
+
+    # VIEW-14, REC-17: what answered the request, beside what it asked.
+    assert html =~ "VoiceAssistant.Chat.LLM.Groq"
+    assert html =~ "llama-3.1-8b"
+    assert html =~ "1 tools"
+
+    {system_at, _} = :binary.match(html, ~s(data-message="system"))
+    {tool_at, _} = :binary.match(html, ~s(data-message="tool"))
+    assert system_at < tool_at
+
+    # VIEW-17: the request the call made outside a turn is the call's own block,
+    # below the turn (VIEW-4), and not the turn's.
+    {turn_at, _} = :binary.match(html, ~s(data-turn="1"))
+    {outside_at, _} = :binary.match(html, "call end · 1 requests")
+    assert turn_at < outside_at
+    assert html =~ ~s(data-request="1")
   end
 
   # VIEW-10: a session whose calls left no record — recording off, or a call that

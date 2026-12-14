@@ -33,8 +33,9 @@ with a gap every few frames is heard as a crackle rather than as a loss.
   `text` carrying a message the user typed (XPORT-16); and outbound, a
   `started` naming the call and the session it belongs to, state,
   partial transcript, final transcript, reply text, the model's reasoning
-  (XPORT-19), tool event, error and a call log line (`specs/call-log.md`,
-  LOG-2).
+  (XPORT-19), tool event, a request with the messages it carried
+  (`specs/conversation-view.md`, VIEW-16), error and a call log line
+  (`specs/call-log.md`, LOG-2).
 - **XPORT-5** A frame addressed to a call other than the socket's own is refused
   and the socket is closed.
 - **XPORT-6** The LiveView pages do not carry audio: the meter, the transcript

@@ -46,6 +46,24 @@ defmodule VoiceAssistantWeb.SocketEvents do
   def encode({:tool, %{name: name, arguments: arguments}}),
     do: %{type: "tool", name: name, arguments: arguments}
 
+  # One request to the model, as the page is sent it (VIEW-13 to VIEW-16): every
+  # message it carried, in the order it carried them, with the provider, the
+  # model and the tools it offered, so the whole of what the model was asked with
+  # is shown behind a button of its own. It is a message of its own and not a log
+  # line, because a line is one line (LOG-2) and a request is its context. Read
+  # with `Map.get` like a line is, so a request a socket is handed without one of
+  # its fields is still a request the page is sent.
+  def encode({:request, %{messages: messages} = request}) do
+    %{
+      type: "request",
+      at: Map.get(request, :at),
+      source: Map.get(request, :source),
+      text: Map.get(request, :text),
+      messages: messages,
+      figures: Map.get(request, :figures, %{})
+    }
+  end
+
   def encode({:interrupted, %{reason: reason}}), do: %{type: "interrupted", reason: reason}
   def encode({:timing, first_audio_ms}), do: %{type: "timing", first_audio_ms: first_audio_ms}
   def encode({:call_end, reason}), do: %{type: "call_end", reason: to_string(reason)}

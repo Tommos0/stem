@@ -67,6 +67,11 @@ the audio beside it, kept for afterwards.
   the reason it ended and how many turns it had, so that a record read back has
   an end as well as a start (`specs/conversation-view.md`, VIEW-4).
 
+- **REC-17** A request's line carries the provider, the model and the tools the
+  request offered the model beside the messages it carried, so what a model was
+  asked is read back with what answered it (`specs/conversation-view.md`,
+  VIEW-14).
+
 ## Configuration
 
 - `:data_dir` — the directory a session and its records live under
@@ -89,7 +94,10 @@ only. Its audio is raw PCM with the format of REC-5 and no header, so a listener
 needs the call's own sample rate, which the record's first line carries (REC-3);
 the lines are NDJSON whose fields are added and never removed, so a reader
 tolerates an absent field and a change that removes one needs a read-time
-fallback and says so here. A call that crashed leaves a last line that may be
+fallback and says so here. A request's line gains the `provider`,
+`model` and `tools` figures beside the messages REC-9 writes (REC-17), and a
+line written before them carries the messages and none of the three: a reader
+tolerates that, so the change is backward compatible and needs no migration. A call that crashed leaves a last line that may be
 incomplete and audio with no trailer: a reader stops at the last complete line
 and plays the audio it has. A record written before REC-16 has no line saying
 the call ended — and neither has one of a call that was killed rather than
@@ -120,4 +128,4 @@ for an end: backward compatible, and nothing to migrate.
 - `test/voice_assistant/call_test.exs` (REC-15, REC-16) — the model's reasoning
   is one line of the record, with the text it gave, and a call that ends writes
   its end as the record's last line, with the reason it ended.
-- `test/voice_assistant/call_test.exs` (REC-1, REC-2, REC-4, REC-5, REC-7, REC-8, REC-9, REC-10, REC-11, REC-13) — a call that belongs to a session is recorded, its input and its output as the frames they were; the record places each request's audio and keeps every hypothesis; the model's request, its deltas, the clauses with the audio they produced and each stage's measured time are written; and a call that belongs to no session writes no transcript.
+- `test/voice_assistant/call_test.exs` (REC-1, REC-2, REC-4, REC-5, REC-7, REC-8, REC-9, REC-10, REC-11, REC-13, REC-17) — a call that belongs to a session is recorded, its input and its output as the frames they were; the record places each request's audio and keeps every hypothesis; the model's request with the provider, the model and the tools it offered, its deltas, the clauses with the audio they produced and each stage's measured time are written; and a call that belongs to no session writes no transcript.

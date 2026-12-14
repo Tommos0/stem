@@ -163,6 +163,43 @@ defmodule VoiceAssistantWeb.CallSocketTest do
     assert %{"type" => "reasoning", "text" => "the tower is 330 m"} = Jason.decode!(thought)
   end
 
+  # XPORT-4, VIEW-16: a request to the model goes back as a control frame of its
+  # own — every message it carried, in the order it carried them, with what
+  # answered it — and never as a log line, which is one line (LOG-2).
+  test "a request goes back as a control frame (XPORT-4, VIEW-16)" do
+    {:ok, state} = CallSocket.init(%{})
+
+    request = %{
+      at: 1_200,
+      source: "llm",
+      text: "request, 2 messages",
+      messages: [
+        %{"role" => "system", "content" => "You are a voice assistant."},
+        %{"role" => "user", "content" => "What time is it?"}
+      ],
+      figures: %{
+        "provider" => "VoiceAssistant.Chat.LLM.Groq",
+        "model" => "llama-3.1-8b",
+        "tools" => []
+      }
+    }
+
+    assert {:push, {:text, frame}, ^state} =
+             CallSocket.handle_info({:voice, {:request, request}}, state)
+
+    assert %{
+             "type" => "request",
+             "at" => 1_200,
+             "source" => "llm",
+             "text" => "request, 2 messages",
+             "messages" => [
+               %{"role" => "system", "content" => "You are a voice assistant."},
+               %{"role" => "user", "content" => "What time is it?"}
+             ],
+             "figures" => %{"model" => "llama-3.1-8b"}
+           } = Jason.decode!(frame)
+  end
+
   # XPORT-4: a tool call the model asked for goes back as a control frame of its
   # own, for the page and for the tool loop that answers it.
   test "a tool call goes back as a control frame (XPORT-4)" do

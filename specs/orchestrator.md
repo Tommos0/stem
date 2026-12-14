@@ -65,10 +65,11 @@ result.
   produces no audio, and is not a reply in flight: the user's speech or typed
   message starts the user's turn at once and never waits on it.
 - **ORC-12** Each orchestrator request is logged on the call's control channel
-  and written to the call's record with the snapshot it carried, and its answer
-  with the decision, the reason it gave, the time it took, and — when the fixed
-  policy was used — which of timeout, malformed answer or failure caused it
-  (LOG-1, REC-6).
+  and written to the call's record with the messages it was asked with — the
+  prompt and the snapshot — and its answer with the decision, the reason it
+  gave, the time it took, and — when the fixed policy was used — which of
+  timeout, malformed answer or failure caused it (LOG-1, REC-6, REC-17,
+  `specs/conversation-view.md` VIEW-17).
 
 ## Terms
 

@@ -24,7 +24,8 @@ defmodule VoiceAssistant.Conversation do
 
   @typedoc """
   One turn of a conversation: what the user said and what answered it, with the
-  model's reasoning and the events of the call while it was the turn.
+  model's reasoning, the requests the model was asked with while it was the turn,
+  and the events of the call then.
   """
   @type turn :: %{
           who: :user,
@@ -33,8 +34,15 @@ defmodule VoiceAssistant.Conversation do
           at: String.t() | nil,
           reply: String.t(),
           reasoning: String.t(),
+          requests: [map()],
           events: [map()]
         }
+
+  @typedoc """
+  One block of a call: the events the call emitted, and the requests it made,
+  kept apart because the page folds them apart (VIEW-3, VIEW-13, VIEW-17).
+  """
+  @type block :: %{events: [map()], requests: [map()]}
 
   @typedoc """
   One call of a session, as the page shows it: the events before its first turn,
@@ -44,9 +52,9 @@ defmodule VoiceAssistant.Conversation do
           call: String.t() | nil,
           at: String.t() | nil,
           recorded?: boolean(),
-          before: [map()],
+          before: block(),
           turns: [turn()],
-          after: [map()]
+          after: block()
         }
 
   @doc """
@@ -72,12 +80,12 @@ defmodule VoiceAssistant.Conversation do
   defp events(id, call, turns) do
     case record_events(id, call) do
       :none ->
-        %{recorded?: false, before: [], after: []}
+        %{recorded?: false, before: block([]), after: block([])}
 
       {:ok, events} ->
         {events, end_of_call} = split_at_end(events)
         {before, turns} = place(events, turns)
-        %{recorded?: true, before: before, after: end_of_call, turns: turns}
+        %{recorded?: true, before: block(before), after: block(end_of_call), turns: turns}
     end
   end
 
@@ -98,6 +106,7 @@ defmodule VoiceAssistant.Conversation do
         at: Map.get(line, "at"),
         reply: "",
         reasoning: "",
+        requests: [],
         events: []
       }
       | turns
@@ -168,10 +177,26 @@ defmodule VoiceAssistant.Conversation do
     turns =
       turns
       |> Enum.with_index()
-      |> Enum.map(fn {turn, index} -> %{turn | events: Map.get(by_turn, index, [])} end)
+      |> Enum.map(fn {turn, index} -> put(Map.get(by_turn, index, []), turn) end)
 
     {Enum.reverse(before), turns}
   end
+
+  # VIEW-13, VIEW-17: a request the model was asked with is the turn's own block
+  # rather than a line of its events block, and a block of the call's is its
+  # requests apart the same way (VIEW-3).
+  defp put(events, turn) do
+    %{turn | requests: requests(events), events: Enum.reject(events, &request?/1)}
+  end
+
+  defp block(events) do
+    %{events: Enum.reject(events, &request?/1), requests: requests(events)}
+  end
+
+  defp requests(events), do: Enum.filter(events, &request?/1)
+
+  defp request?(%{"kind" => "request"}), do: true
+  defp request?(_event), do: false
 
   defp step(_starts, _count, index, nil), do: index
 

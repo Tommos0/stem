@@ -1694,9 +1694,12 @@ defmodule VoiceAssistant.CallTest do
 
     lines = await_record(session, id, &Enum.any?(&1, fn line -> line["kind"] == "timing" end))
 
-    # REC-9: the messages the model was asked with.
+    # REC-9: the messages the model was asked with, and REC-17: what answered
+    # them — the provider, the model and the tools it offered.
     request = Enum.find(lines, &(&1["kind"] == "request"))
     assert [%{"role" => "system"}, %{"role" => "user"} | _] = request["figures"]["messages"]
+    assert request["figures"]["provider"] =~ "FakeLLM"
+    assert is_list(request["figures"]["tools"])
 
     # REC-9: what it answered with — the deltas, in order, and the clauses they
     # were cut into (LOG-2's own kinds).
@@ -1725,6 +1728,63 @@ defmodule VoiceAssistant.CallTest do
 
     first_audio = Enum.find(lines, &(&1["source"] == "call" and &1["kind"] == "timing"))
     assert is_integer(first_audio["figures"]["first_audio_ms"])
+  end
+
+  # VIEW-16, REC-17: a call hands the page every request it makes — the whole of
+  # what the model was asked with, before the answer it is asked for — and writes
+  # each of them with the provider, the model and the tools it offered.
+  test "the page is handed each request before its answer (VIEW-16, REC-17)" do
+    session = Session.begin()
+
+    {id, _pid} =
+      start_call(
+        session: session,
+        tools: [granted: ["test:tool"], tools: [TestTool], notify: self()],
+        llm: [
+          deltas: ["Let me check. "],
+          tool_call: %{id: "call_1", name: "test_tool", arguments: "{}"},
+          stop_reason: :tool_calls,
+          then_deltas: ["It is 12:00."]
+        ]
+      )
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    # A turn that ran a tool was asked twice: the request, and the one that comes
+    # back with the tool's result (PIPE-9).
+    lines =
+      await_record(session, id, fn lines ->
+        Enum.count(lines, &(&1["kind"] == "request" and &1["source"] == "llm")) == 2
+      end)
+
+    sent = drain()
+
+    requests = for {:voice, {:request, %{source: "llm"} = request}} <- sent, do: request
+    assert [first, second] = requests
+    # VIEW-16: every message the model was asked with, in the order it carried
+    # them — the prompt the pipeline built, message by message.
+    assert [%{role: "system"}, %{role: "user"} | _] = first.messages
+    assert first.text == "request, #{length(first.messages)} messages"
+
+    # REC-17: the provider, the model and the tools it offered.
+    assert first.figures[:provider] =~ "FakeLLM"
+    assert [%{"function" => %{"name" => "test_tool"}}] = first.figures[:tools]
+
+    # The second request is the first plus what the tool answered (PIPE-9).
+    assert Enum.any?(second.messages, &(&1[:role] == "tool" and &1[:tool_call_id] == "call_1"))
+
+    # VIEW-16: the request reaches the page as the model is asked, before the
+    # answer it is asked for.
+    asked_at = Enum.find_index(sent, &match?({:voice, {:request, %{source: "llm"}}}, &1))
+    answered_at = Enum.find_index(sent, &match?({:voice, {:log, %{kind: "reply"}}}, &1))
+    assert asked_at < answered_at
+
+    # And the record's own line holds the same three (REC-17).
+    line = Enum.find(lines, &(&1["kind"] == "request" and &1["source"] == "llm"))
+    assert [%{"role" => "system"} | _] = line["figures"]["messages"]
+    assert line["figures"]["provider"] =~ "FakeLLM"
+    assert [%{"function" => %{"name" => "test_tool"}}] = line["figures"]["tools"]
   end
 
   # SESS-5, SESS-6: the utterance trees a call starts are its own, and it takes
@@ -2021,6 +2081,16 @@ defmodule VoiceAssistant.CallTest do
     |> File.read!()
     |> String.split("\n", trim: true)
     |> Enum.map(&Jason.decode!/1)
+  end
+
+  # What the call has sent this process so far, in the order it sent it: how a
+  # test reads two events in the order they happened rather than one at a time.
+  defp drain(acc \\ []) do
+    receive do
+      message -> drain([message | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
   end
 
   # A record is written by a process of the call's own (REC-12), so what it holds

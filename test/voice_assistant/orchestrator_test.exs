@@ -402,11 +402,14 @@ defmodule VoiceAssistant.OrchestratorTest do
     {id, pid, ^session} =
       start_call(session: session, llm: [orchestrator: {:fixture, "present_first.json"}])
 
-    assert_receive {:voice, {:log, %{source: "orchestrator", kind: "request", figures: request}}},
+    # ORC-12, VIEW-17: the request is the page's own message, with the messages it
+    # was asked with — the prompt and the snapshot — and the figures it is about.
+    assert_receive {:voice, {:request, %{source: "orchestrator", messages: messages} = request}},
                    2_000
 
-    assert request["pending"] == 2
-    assert Map.has_key?(request, "snapshot")
+    assert [%{role: "system"} | _] = messages
+    assert request.figures[:pending] == 2
+    assert Map.has_key?(request.figures, :snapshot)
 
     assert_receive {:voice,
                     {:log,
@@ -448,6 +451,10 @@ defmodule VoiceAssistant.OrchestratorTest do
 
     assert [%{"id" => "event-1", "kind" => "event"}, %{"id" => "event-2"}] =
              first_request["figures"]["snapshot"]["pending"]
+
+    # REC-9, REC-17: the record keeps the messages the request was asked with,
+    # which is what the page shows of it (VIEW-14).
+    assert [%{"role" => "system"} | _] = first_request["figures"]["messages"]
 
     assert [decided, fallback] = Enum.filter(events, &(&1["kind"] == "decision"))
     assert decided["figures"]["present"] == ["event-1"]

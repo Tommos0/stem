@@ -84,13 +84,34 @@ export function mountCall() {
       const newest = list.lastElementChild
       if (newest && newest.scrollIntoView) newest.scrollIntoView({block: "nearest"})
     })
-    const block = {section, details, summary, list, title: label}
+    const requests = requestFold("mt-1 rounded-box bg-base-200 px-2 py-1", (count) => `${label} · ${count} requests`)
+    section.append(details, requests.details)
+    const block = {section, details, summary, list, requests, title: label}
     labelEvents(block)
     return block
   }
 
   const labelEvents = (block) => {
     block.summary.textContent = `${block.title} · ${block.list.children.length}`
+  }
+
+  // The requests a block was asked with, folded away beside its lines (VIEW-15):
+  // hidden until the block has one, and labelled with how many it holds by then.
+  const requestFold = (className, header) => {
+    const details = node("details", className)
+    details.dataset.block = "requests"
+    details.open = foldAll
+    details.hidden = true
+    const summary = node("summary", "cursor-pointer text-xs font-semibold tracking-tight text-base-content/50")
+    const list = node("div", "mt-2 space-y-2")
+    details.append(summary, list)
+    const fold = {details, summary, list, header}
+    fold.summary.textContent = header(0)
+    return fold
+  }
+
+  const labelRequests = (fold) => {
+    fold.summary.textContent = fold.header(fold.list.children.length)
   }
 
   // One line of the call (VIEW-3): when it happened, its source, its kind and
@@ -154,9 +175,90 @@ export function mountCall() {
     liveEl.append(block.section)
   }
 
-  // A turn: what was said, the reply it was answered with, and the two folded
-  // blocks under it — the model's reasoning (VIEW-2) and the call's lines while
-  // this was the turn (VIEW-3).
+  // One message of a request (VIEW-14): its role, what it carried — its content,
+  // or the tool call it named or answered — and the id of the call it answers.
+  const messageLine = (carried) => {
+    const line = node("li", "rounded-box bg-base-200 px-2 py-1")
+    line.dataset.message = carried.role || ""
+    line.append(node("span", "badge badge-ghost badge-xs", carried.role || ""))
+
+    if (carried.tool_call_id) {
+      line.append(node("span", "ml-1 font-mono text-[11px] text-base-content/40", carried.tool_call_id))
+    }
+
+    if (typeof carried.content === "string" && carried.content !== "") {
+      line.append(node("p", "mt-1 whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-base-content/70", carried.content))
+    }
+
+    for (const call of carried.tool_calls || []) {
+      const name = call.function ? call.function.name : ""
+      const args = call.function ? call.function.arguments : ""
+      line.append(node("p", "mt-1 whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-base-content/70", `${name}(${args})`))
+    }
+
+    return line
+  }
+
+  // One request the model was asked with (VIEW-14): when it was made, the stage
+  // that made it, what answered it — the provider, the model and the tools it
+  // offered (REC-17) — and every message it carried, in the order it carried
+  // them.
+  const requestEntry = (message) => {
+    const entry = node("section", "rounded-box bg-base-300 px-2 py-1")
+    entry.dataset.request = "1"
+
+    const head = node("p", "font-mono text-[11px] leading-5 text-base-content/50")
+    head.append(
+      node("span", "", message.at == null ? "" : `+${elapsed(message.at)} · `),
+      node("span", "", `${message.source || ""} · ${message.text || ""}`),
+    )
+
+    const figures = message.figures || {}
+    const answered = [figures.provider, figures.model].filter(Boolean).join(" · ")
+    const tools = Array.isArray(figures.tools) ? figures.tools.length : 0
+    const about = [answered, tools ? `${tools} tools` : null].filter(Boolean).join(" · ")
+    if (about) head.append(node("span", "text-base-content/40", ` · ${about}`))
+
+    entry.append(head)
+
+    const list = node("ol", "mt-1 space-y-1")
+    for (const carried of message.messages || []) list.append(messageLine(carried))
+    entry.append(list)
+
+    return entry
+  }
+
+  // The requests a block was asked with, oldest first, and the page keeps at
+  // most its own number of them (VIEW-11, VIEW-16).
+  let shownRequests = []
+
+  const addRequest = (block, message) => {
+    const fold = block.requests
+    fold.details.hidden = false
+    block.section.classList.remove("hidden")
+
+    const entry = requestEntry(message)
+    fold.list.append(entry)
+    labelRequests(fold)
+
+    shownRequests.push({fold, entry})
+    while (shownRequests.length > LOG_LINES) {
+      const oldest = shownRequests.shift()
+      oldest.entry.remove()
+      labelRequests(oldest.fold)
+    }
+  }
+
+  // VIEW-13, VIEW-16, VIEW-17: a request goes under the turn it was made while,
+  // and to the call's own block when no turn is being said.
+  const appendRequest = (message) => {
+    if (!liveEl) return
+    addRequest(ended || (openTurn ? openTurn : beforeBlock()), message)
+  }
+
+  // A turn: what was said, the reply it was answered with, and the three folded
+  // blocks under it — the model's reasoning (VIEW-2), the requests it was asked
+  // with (VIEW-13) and the call's lines while this was the turn (VIEW-3).
   const turnBlock = () => {
     const section = node("section", "rounded-box bg-base-300 px-3 py-2")
     section.dataset.turn = "1"
@@ -176,9 +278,21 @@ export function mountCall() {
     const reasoningText = node("p", "mt-2 whitespace-pre-wrap text-xs leading-5 text-base-content/60")
     reasoning.append(reasoningSummary, reasoningText)
 
+    const requests = requestFold("mt-2 rounded-box bg-base-200 px-2 py-1", (count) => `requests · ${count}`)
     const events = callBlock("events")
-    section.append(said, answer, reasoning, events.section)
-    return {section, text, answer, reply, reasoning, reasoningSummary, reasoningText, events}
+    section.append(said, answer, reasoning, requests.details, events.section)
+
+    return {
+      section,
+      text,
+      answer,
+      reply,
+      reasoning,
+      reasoningSummary,
+      reasoningText,
+      requests,
+      events,
+    }
   }
 
   let turns = 0
@@ -230,6 +344,7 @@ export function mountCall() {
     turns = 0
     openTurn = null
     shown = []
+    shownRequests = []
     before = null
     ended = null
     if (liveEl) liveEl.replaceChildren()
@@ -338,6 +453,9 @@ export function mountCall() {
             window.history.replaceState(null, "", `/sessions/${message.session_id}`)
           }
         }
+        break
+      case "request":
+        appendRequest(message)
         break
       case "log":
         appendLog(message)

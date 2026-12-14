@@ -1199,25 +1199,26 @@ defmodule VoiceAssistant.Call do
     items = pending_items(state)
     snapshot = Orchestrator.snapshot(items, situation(state), state.voice)
 
+    messages = Orchestrator.messages(snapshot, state.voice)
+
     state =
-      log(state, "orchestrator", "request", "asked about #{length(items)} pending", %{
+      request(state, "orchestrator", "asked about #{length(items)} pending", messages, %{
         snapshot: snapshot,
         pending: length(items)
       })
 
     if :llm in state.stages and state.llm_provider do
-      start_orchestrator(state, snapshot)
+      start_orchestrator(state, messages, snapshot)
     else
       orchestrator_fallback(state, now(), "failure", "this call runs no model")
     end
   end
 
-  defp start_orchestrator(state, snapshot) do
+  defp start_orchestrator(state, messages, snapshot) do
     owner = self()
     ref = make_ref()
     provider = state.llm_provider
     settings = state.llm_settings
-    messages = Orchestrator.messages(snapshot, state.voice)
 
     run = fn ->
       send(owner, {:orchestrator_answer, ref, Orchestrator.ask(provider, messages, settings)})
@@ -1698,15 +1699,32 @@ defmodule VoiceAssistant.Call do
 
   ## the reply's events
 
-  # REC-9: the messages the model was asked with, written with the request they
-  # belong to. They are the record's own line: the page is shown the reply, not
-  # the prompt it was asked with.
+  # One request to the model (VIEW-13, VIEW-16): the messages it was asked with
+  # and the provider, the model and the tools it offered them, written to the
+  # record with the request they belong to (REC-9, REC-17) and sent to the page,
+  # which shows them folded away under the turn they were made in. The page is
+  # told the whole request rather than a line of it, because a line is one line
+  # (LOG-2) and a request is a context.
+  defp request(state, source, text, messages, figures) do
+    figures = stage_figures(:llm, state) |> Map.merge(figures) |> Map.put(:messages, messages)
+    at = now() - state.started_at
+
+    notify(
+      state,
+      {:request, %{at: at, source: source, text: text, messages: messages, figures: figures}}
+    )
+
+    record(state, %{source: source, kind: "request", text: text, figures: figures})
+  end
+
+  # REC-9, REC-17, VIEW-13, VIEW-16: the messages the model was asked with,
+  # written with the request they belong to and with the provider, the model and
+  # the tools that answered it — and handed to the page, which shows them behind
+  # a button of their own: a request is its messages, and a log line is one line
+  # (LOG-2), so it is a control message of its own and not a line.
   defp reply(state, {:messages, messages}) do
-    record(state, %{
-      source: "llm",
-      kind: "request",
-      text: "request, #{length(messages)} messages",
-      figures: %{messages: messages}
+    request(state, "llm", "request, #{length(messages)} messages", messages, %{
+      tools: Tools.offered(state.tool_settings)
     })
   end
 

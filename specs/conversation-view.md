@@ -11,7 +11,11 @@ cost it. This is that conversation as it is read: a turn at a time, with the
 detail folded away under the turn it belongs to — the model's reasoning when it
 gave any, and the events of the call while that turn was the turn — shown the
 same way while the call runs and after it, read back from what the session kept
-(`specs/conversation.md`, CONV; `specs/recording.md`, REC).
+(`specs/conversation.md`, CONV; `specs/recording.md`, REC). A turn's requests
+are part of that detail: what the model was asked with — every message of its
+context, the tool results and the system prompt included — is an LLM call's
+whole input, and without it a reply that looks wrong cannot be checked against
+what produced it (VIEW-13 to VIEW-17).
 
 ## Requirements
 
@@ -49,6 +53,25 @@ same way while the call runs and after it, read back from what the session kept
   socket that closed — is shown as the page's, in the call's block, and never as
   an event of a turn.
 
+- **VIEW-13** A turn's block carries a requests block holding every request the
+  call's model was asked with while that turn was the turn
+  (`specs/pipeline.md`, PIPE-9), in the order they were made, and a turn it was
+  asked nothing in carries no requests block.
+- **VIEW-14** A request shows what the model was asked with: every message it
+  carried, in the order it carried them, with the role of each and what it
+  carried — its content, or the tool calls it named or answered — and the
+  provider, the model and the tools the request offered it
+  (`specs/recording.md`, REC-17).
+- **VIEW-15** A request's messages are folded away until the request is opened,
+  behind a button that says what it holds, and the page's one switch opens them
+  with the rest (VIEW-6).
+- **VIEW-16** A request reaches a live page as it is made, before the answer it
+  asks for, as a control message of its own (XPORT-4), and a page keeps at most
+  `:call_log_lines` of them, dropping the oldest (VIEW-11).
+- **VIEW-17** The requests a call made outside a turn — an orchestrator request
+  (`specs/orchestrator.md`, ORC-12) — are the requests block of the call's own
+  block the request happened in (VIEW-4).
+
 ## Configuration
 
 - `:call_log_lines` — 500 (VIEW-11), how many events of a call a page keeps.
@@ -60,6 +83,8 @@ same way while the call runs and after it, read back from what the session kept
 - **Block** — one part of a turn the page shows: its text, its reasoning or its
   events, foldable when it is not the text.
 - **Event** — one line of the call's log (LOG-2), as the page shows it.
+- **Request** — one thing the call's model was asked with: the messages it
+  carried, and the provider, the model and the tools it offered.
 
 ## Stored data
 
@@ -72,6 +97,14 @@ written before REC-16, or one of a call that was killed — is read with its las
 events in the last turn rather than in a block below it: backward compatible, and
 nothing to migrate.
 
+A request is read back from the record's own line (REC-9, REC-17): the messages
+it carried, with the provider, the model and the tools beside them. A line
+written before REC-17 holds a turn's messages and none of those three, and its
+request is shown without them; the orchestrator's request of a record written
+before this view shows a request with no messages, which is what that record
+kept. Both are read as a request with the detail it has: backward compatible,
+and nothing to migrate.
+
 ## Out of scope
 
 - Filtering, searching or sorting the blocks, and keeping a fold's state across
@@ -80,6 +113,8 @@ nothing to migrate.
   (`specs/lab.md`, LAB).
 - A block for an event a call did not emit: the view shows the log, and nothing
   is reconstructed for a call that left no record.
+- A request in a vendor's own wire format, and its raw HTTP body: a request is
+  shown as the messages the stage handed the model.
 
 ## Implementation
 
@@ -89,6 +124,14 @@ nothing to migrate.
   (VIEW-2, VIEW-3, VIEW-4, VIEW-7, VIEW-11, VIEW-12)
 - `lib/voice_assistant/session.ex` — the turns and reasoning a page reads back,
   and the events of the call a turn was in (VIEW-9, VIEW-10)
+- `lib/voice_assistant/conversation.ex` — the requests a turn was asked with, and
+  the call's own, read back from its record (VIEW-13, VIEW-17)
+- `lib/voice_assistant_web/components/call_components.ex` — the requests block,
+  a request and the messages it carried (VIEW-13, VIEW-14, VIEW-15, VIEW-17)
+- `lib/voice_assistant/call.ex` — the request a call hands the page and its
+  record (VIEW-16)
+- `lib/voice_assistant_web/socket_events.ex` — a request as the control message
+  a page is sent (VIEW-16)
 - `lib/voice_assistant_web/controllers/page_controller.ex` — the conversation a
   page is rendered with (VIEW-9)
 
@@ -105,9 +148,21 @@ nothing to migrate.
 - `test/voice_assistant_web/call_socket_test.exs` (VIEW-2) — a piece of the
   model's reasoning reaches the page as its own control message, with the text
   it carries.
+- `test/voice_assistant_web/controllers/page_controller_test.exs` (VIEW-13, VIEW-14, VIEW-15, VIEW-17) — a session's page renders a turn's requests as a
+  block folded away, each with the messages it carried in their order and with
+  their roles, and the provider, the model and the tools it offered; and the
+  request a call made outside a turn is in the call's own block.
+- `test/voice_assistant_web/call_socket_test.exs` (VIEW-16) — a request reaches
+  the client as a text frame of its own, carrying the messages it carried and
+  the model it asked.
+- `test/voice_assistant/call_test.exs` (VIEW-16) — the call hands the page each
+  request it makes, before the answer that request is asked for.
 - `test/voice_assistant/call_test.exs` (VIEW-2) — the model's reasoning reaches
   the page piece by piece while it answers, and the reply is a message of its
   own.
 - No test: VIEW-3, VIEW-7, VIEW-12 — the page's own folds, the order they hold
   their entries in and the page's own notices are the browser's, and nothing
   here runs a browser.
+
+- No test: the limit of VIEW-16 — dropping the oldest request a page holds — is
+  the browser's, and nothing here runs a browser.
