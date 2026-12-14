@@ -47,6 +47,16 @@ defmodule VoiceAssistant.Speech.STT.Groq do
     end
   end
 
+  # PROV-17: what a switch asks before it takes it. A key is what a request needs
+  # and all that can be settled without one of them being sent (PROV-7).
+  @impl true
+  def available(settings) do
+    case Providers.key(:stt, settings) do
+      {:ok, _key} -> :ok
+      {:error, message} -> {:error, message}
+    end
+  end
+
   @impl true
   def transcribe(audio, settings) do
     request =

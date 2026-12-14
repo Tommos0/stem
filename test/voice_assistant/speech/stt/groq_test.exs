@@ -58,6 +58,25 @@ defmodule VoiceAssistant.Speech.STT.GroqTest do
     assert message =~ "no key"
   end
 
+  # PROV-17: what a switch asks before it points a call here — whether the stage
+  # could transcribe now. A key is the whole question, and no request is made to
+  # ask it.
+  test "a provider whose key is there says it could transcribe now (PROV-17)" do
+    assert Groq.available(settings(nil)) == :ok
+  end
+
+  test "a provider with no key says why it could not transcribe now (PROV-17)" do
+    assert {:error, message} =
+             Groq.available(url: @url, model: "whisper-large-v3-turbo", api_key: nil)
+
+    assert message =~ ":stt"
+    assert message =~ "no key"
+  end
+
+  test "a provider that cannot say is one taken as able (PROV-17)" do
+    assert STT.available(VoiceAssistant.FakeSTT, []) == :ok
+  end
+
   test "an HTTP error is an error, not a transcript (PROV-9)" do
     plug = plug(500, ~s({"error": "boom"}))
 

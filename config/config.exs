@@ -219,6 +219,12 @@ config :voice_assistant, :voice,
 # secret or anything of the machine's, so a call can be repointed mid-sentence
 # without ending it.
 #
+# Hearing is granted as well (`specs/hearing.md`, HEAR-10): what it authorises is
+# another speech-to-text recogniser for the call it is spoken in — one of the
+# vendors and models this configuration offers for `:stt` (LAB-7) — and not a key
+# or anything of the machine's, so a recogniser can be switched mid-call when the
+# one the call hears with does not keep up with the room.
+#
 # Quiet is granted with it (`specs/async-conversation.md`, ASYNC-13): what it
 # authorises is silence mode on the call it is spoken in, which only the user's
 # own next turn lifts — the model can silence a call, never make it talk.
@@ -239,7 +245,13 @@ config :voice_assistant,
   context_limit_turns: 20
 
 config :voice_assistant, :tools,
-  granted: ["clock:read", "elia:operate", "voice:choose", "voice:quiet"],
+  granted: [
+    "clock:read",
+    "elia:operate",
+    "hearing:choose",
+    "voice:choose",
+    "voice:quiet"
+  ],
   tool_timeout_ms: 30_000,
   task_timeout_ms: 300_000,
   tool_output_limit: 4_000,

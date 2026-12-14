@@ -148,6 +148,45 @@ defmodule VoiceAssistant.Call do
 
   def list_voices(call), do: GenServer.call(call, :list_voices)
 
+  @doc """
+  Points a running call's speech-to-text stage at another provider and model
+  (HEAR-1).
+
+  The choice is a vendor and a model, exactly as a lab page names them
+  (`specs/lab.md`, LAB-7). It is settled before it is taken: a choice
+  configuration does not offer is refused with the message saying so (HEAR-5),
+  and so is a provider that could not transcribe now (HEAR-6) — one with no key,
+  or a local service that does not answer for the model. Either way the call goes
+  on hearing with the provider it had. From the next utterance on, what the user
+  says is transcribed by the provider the switch named (HEAR-2): the stage is one
+  per utterance (`specs/pipeline.md`, PIPE-2), so nothing is handed over mid
+  stream. What comes back is what can be said about it — what the call hears with
+  now, or the reason it did not change — and never a raise, since the caller is a
+  turn that has to go on (HEAR-9).
+  """
+  @spec choose_hearing(GenServer.server(), map() | keyword()) ::
+          {:ok, String.t()} | {:error, String.t()}
+  def choose_hearing(call, choice) when is_binary(call) or is_atom(call),
+    do: GenServer.call(via(call), {:choose_hearing, choice}, :infinity)
+
+  def choose_hearing(call, choice), do: GenServer.call(call, {:choose_hearing, choice}, :infinity)
+
+  @doc """
+  What this call hears with now, and what it may hear with instead (HEAR-15).
+
+  The choices are the ones configuration offers for speech to text and no others
+  — the list a switch accepts is the list a switch is checked against, both being
+  `VoiceAssistant.Lab.pickable/1` (HEAR-16) — and nothing is opened to answer it,
+  so no key is asked for and no service is reached, and the call answers at once
+  (HEAR-18). A list of choices is not a promise: a provider the machine cannot
+  reach is refused by the switch that tries it (HEAR-6).
+  """
+  @spec list_hearings(GenServer.server()) :: {:ok, String.t()} | {:error, String.t()}
+  def list_hearings(call) when is_binary(call) or is_atom(call),
+    do: GenServer.call(via(call), :list_hearings)
+
+  def list_hearings(call), do: GenServer.call(call, :list_hearings)
+
   @impl true
   def init(opts) do
     # What the call belongs to (SESS-8, SESS-10, SESS-11): an id continues that
@@ -273,8 +312,15 @@ defmodule VoiceAssistant.Call do
       sup: nil,
       stamps: %{},
       idle_timer: nil,
+      # What the call was given for its stage, as it was given: a switch is merged
+      # over the provider it names, and a test's plug travels with it (HEAR-1,
+      # PROV-14).
+      stt_given: Keyword.get(opts, :stt, []),
       stt_provider: Keyword.fetch!(stt, :provider),
       stt_settings: stt,
+      # HEAR-3: the settings the open stream was opened with, so that a switch
+      # landing mid-utterance does not rename what was already heard.
+      stt_open: nil,
       llm_provider: Keyword.get(llm, :provider),
       llm_settings: llm,
       tts_provider: Keyword.get(tts, :provider),
@@ -351,6 +397,31 @@ defmodule VoiceAssistant.Call do
       {:reply, {:ok, voices_text(state)}, state}
     else
       {:reply, {:error, "this call runs no synthesis stage, so it has no voice"}, state}
+    end
+  end
+
+  # HEAR-15, HEAR-18: what the call hears with and what it may hear with instead
+  # are configuration and the call's own settings, so this answers on the call's
+  # own process with nothing opened and no vendor asked.
+  def handle_call(:list_hearings, _from, state) do
+    if :stt in state.stages do
+      {:reply, {:ok, hearings_text(state)}, state}
+    else
+      {:reply, {:error, "this call runs no speech-to-text stage, so it cannot hear"}, state}
+    end
+  end
+
+  # HEAR-1, HEAR-14: the switch is settled off this process — the check asks a
+  # vendor for its key or a service whether it has the model — so the audio path
+  # goes on while it is checked, and the call answers once it is.
+  def handle_call({:choose_hearing, choice}, from, state) do
+    if :stt in state.stages do
+      {:noreply, check_hearing(state, from, choice)}
+    else
+      # HEAR-13: a call with no speech-to-text stage has nothing to hear with,
+      # and says so rather than pretending it changed.
+      {:reply, {:error, "this call runs no speech-to-text stage, so it has nothing to hear with"},
+       state}
     end
   end
 
@@ -432,6 +503,15 @@ defmodule VoiceAssistant.Call do
   # the assistant can say about it.
   def handle_info({:voice_settled, from, result}, state) do
     {answer, state} = voice_settled(state, result)
+    GenServer.reply(from, answer)
+    {:noreply, state}
+  end
+
+  # What the recogniser check found (HEAR-5, HEAR-6): the switch is taken here, on
+  # the call's own process, and the caller that asked for it is answered with what
+  # the assistant can say about it.
+  def handle_info({:hearing_settled, from, result}, state) do
+    {answer, state} = hearing_settled(state, result)
     GenServer.reply(from, answer)
     {:noreply, state}
   end
@@ -537,7 +617,7 @@ defmodule VoiceAssistant.Call do
     figures = stage_figures(:stt, state) |> Map.merge(hypothesis("final", text))
 
     state =
-      %{state | stt: nil, stt_tag: nil}
+      %{state | stt: nil, stt_tag: nil, stt_open: nil}
       |> log("stt", "stt", "final #{inspect(text)}", figures)
       # ASYNC-11: what was said decides silence mode before the reply is
       # written, and the results a turn that is not silenced is handed stand in
@@ -1503,13 +1583,13 @@ defmodule VoiceAssistant.Call do
           "open #{inspect(state.stt_provider)}, #{state.stt_settings[:model]}",
           stage_figures(:stt, state)
         )
-        |> Map.merge(%{stt: stt, stt_tag: tag})
+        |> Map.merge(%{stt: stt, stt_tag: tag, stt_open: state.stt_settings})
 
       {:error, message} ->
         figures = stage_figures(:stt, state) |> Map.merge(%{failed: message})
         state = log(state, "stt", "stt", "open failed: #{message}", figures)
         notify(state, {:error, {:stt, message}})
-        %{state | stt: nil, stt_tag: nil}
+        %{state | stt: nil, stt_tag: nil, stt_open: nil}
     end
   end
 
@@ -1613,7 +1693,7 @@ defmodule VoiceAssistant.Call do
 
   defp stop_stream(%{stt: stt} = state) do
     STT.stop(stt)
-    %{state | stt: nil, stt_tag: nil}
+    %{state | stt: nil, stt_tag: nil, stt_open: nil}
   end
 
   ## the reply's events
@@ -2009,6 +2089,122 @@ defmodule VoiceAssistant.Call do
     |> Map.put(:clause_to, from + bytes)
   end
 
+  # HEAR-5, HEAR-14: the switch is settled before it is taken — the choice
+  # configuration offers for speech to text (LAB-7), and the provider asked
+  # whether it could transcribe now (HEAR-6) — so that a recogniser this call
+  # cannot hear with is refused here rather than at the utterance after it. It
+  # runs in a process of its own: the question reaches a service on this machine,
+  # and nothing of the call's audio path waits for that (LAT-1).
+  defp check_hearing(state, from, choice) do
+    call = self()
+    given = state.stt_given
+
+    {:ok, _pid} =
+      Task.start(fn -> send(call, {:hearing_settled, from, settle_hearing(choice, given)}) end)
+
+    state
+  end
+
+  defp settle_hearing(choice, given) do
+    case Lab.stage_choice(:stt, choice) do
+      {:ok, settings} when settings != nil ->
+        available_hearing(settings, vendor_name(choice), given)
+
+      {:ok, nil} ->
+        {:error, "no recogniser was named: name a vendor and its model"}
+
+      {:error, message} ->
+        {:error, message}
+    end
+  end
+
+  # HEAR-6: the answer is the check — a provider that could not transcribe now is
+  # refused with its own message, and nothing is opened and no audio transcribed
+  # to find that out (PROV-17).
+  defp available_hearing(choice, vendor, given) do
+    settings = switched_stt_settings(choice, given)
+
+    case STT.available(settings[:provider], settings) do
+      :ok -> {:ok, vendor, settings}
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  # The settings a switch gives the stage: the choice's provider and model, under
+  # that provider's own defaults and over what the caller gave the call that is no
+  # vendor's own — a test's in-process plug (PROV-14, HARNESS-5). The vendor the
+  # call started with is not among them: its address, its key and its model reach
+  # no other, and the provider the switch names brings its own, or is the
+  # configured one and is given its configuration as it stands.
+  defp switched_stt_settings(choice, given) do
+    given = Keyword.drop(given, [:provider, :model, :api_key, :url])
+
+    :stt
+    |> Providers.settings(choice[:provider])
+    |> Keyword.merge(given)
+    |> Keyword.merge(choice)
+  end
+
+  # HEAR-1, HEAR-2, HEAR-11: the switch is taken — what the next utterance is
+  # opened with, and the line that names it. The utterance in flight is left
+  # alone: its own stage goes on with the provider it was opened with, and its
+  # lines go on naming that one (HEAR-3).
+  defp hearing_settled(state, {:ok, vendor, settings}) do
+    # LAT-9: the share the call is held to moves with the recogniser, since what a
+    # final costs is the new provider's own answer.
+    state = %{
+      state
+      | stt_settings: settings,
+        stt_provider: settings[:provider],
+        voice:
+          voice_settings(
+            %{stt: settings, llm: state.llm_settings, tts: state.tts_settings},
+            state.voice_given
+          )
+    }
+
+    text = hearing_text(vendor, settings)
+    state = log(state, "stt", "stt", text, stage_figures(settings))
+
+    {{:ok, "Now " <> text <> "."}, state}
+  end
+
+  # HEAR-6, HEAR-12: nothing changed, and the call says why — the provider it had
+  # is the one it goes on hearing with, and the line is an error's because the
+  # switch did not happen.
+  defp hearing_settled(state, {:error, message}) do
+    state =
+      log(
+        state,
+        "stt",
+        "error",
+        "hearing not changed: #{message}",
+        stage_figures(state.stt_settings)
+      )
+
+    {{:error, message}, state}
+  end
+
+  defp hearing_text(vendor, settings),
+    do: "hearing with #{vendor}: #{settings[:model]}"
+
+  # HEAR-15, HEAR-16: what the call hears with now, then one line per vendor
+  # configuration offers for speech to text. Short on purpose — a result is what
+  # the model reads and what a voice may have to say out loud (TOOL-8) — and it
+  # names only what a switch would accept, since both read the same configuration.
+  defp hearings_text(state) do
+    current =
+      "Now hearing with #{tools_vendor(:stt, state.stt_settings[:provider])}: " <>
+        to_string(state.stt_settings[:model])
+
+    now =
+      Enum.map_join(Lab.pickable(:stt), "\n", fn vendor ->
+        "#{vendor.name}: #{Enum.join(vendor.models, ", ")}"
+      end)
+
+    current <> "\n" <> now
+  end
+
   # VOICE-3, VOICE-12: the switch is settled before it is taken — the choice
   # configuration offers for synthesis (LAB-7), and the provider opened once, so
   # that a voice this call cannot speak with is refused here rather than at the
@@ -2134,8 +2330,10 @@ defmodule VoiceAssistant.Call do
 
   # A vendor as configuration names it, for a stage the call was started with
   # rather than switched to: the module it was given, read back as its name.
-  defp tools_vendor(provider) do
-    case Enum.find(Lab.pickable(:tts), &(&1.provider == provider)) do
+  defp tools_vendor(provider), do: tools_vendor(:tts, provider)
+
+  defp tools_vendor(stage, provider) do
+    case Enum.find(Lab.pickable(stage), &(&1.provider == provider)) do
       # A provider configuration does not list is named by its own module, which
       # is all there is to call it by — a test's fake, or a lab page's.
       nil -> provider |> inspect() |> String.split(".") |> List.last()
@@ -2155,6 +2353,12 @@ defmodule VoiceAssistant.Call do
   # with (LOG-9, PROV-6): the settings the call started that stage with, kept on
   # the state, so a line about the stage costs no lookup, and a stage the call
   # never started contributes nothing to the line.
+  # HEAR-3: while a stream is open its figures are the settings it was opened
+  # with, so a switch that lands mid-utterance does not rename what was heard
+  # before it (LOG-9).
+  defp stage_figures(:stt, %{stt_open: settings}) when settings != nil,
+    do: stage_figures(settings)
+
   defp stage_figures(:stt, state), do: stage_figures(state.stt_settings)
   defp stage_figures(:llm, state), do: stage_figures(state.llm_settings)
   defp stage_figures(:tts, state), do: stage_figures(state.tts_settings)

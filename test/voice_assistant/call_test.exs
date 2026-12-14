@@ -14,7 +14,12 @@ defmodule VoiceAssistant.CallTest do
     TestTool
   }
 
+  alias VoiceAssistant.Speech.STT.Sherpa
   alias VoiceAssistant.Speech.TTS.Piper
+
+  # The local recogniser the tree offers as a speech-to-text vendor, and its
+  # model (LAB-7, SHERPA-7).
+  @parakeet "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
 
   setup do
     id = "call-#{System.unique_integer([:positive])}"
@@ -216,6 +221,208 @@ defmodule VoiceAssistant.CallTest do
 
     send(service, :go)
     assert {:ok, _text} = Task.await(task, 5_000)
+  end
+
+  # HEAR-1, HEAR-11: a running call is pointed at another recogniser — the local
+  # one, with a service standing in for it (HARNESS-6, PROV-17) — without ending
+  # it, and the line it writes names the provider and model its stage now hears
+  # with (LOG-8, LOG-9).
+  test "a running call is pointed at another recogniser (HEAR-1, HEAR-11)" do
+    {id, pid} =
+      start_call(stt: [plug: parakeet_service(), timeout_ms: 3_000, partial_interval_ms: 100])
+
+    assert {:ok, text} = Call.choose_hearing(id, parakeet_choice())
+    assert text == "Now hearing with Parakeet: #{@parakeet}."
+
+    assert_receive {:voice, {:log, %{source: "stt", kind: "stt", text: line, figures: figures}}},
+                   1_000
+
+    assert line == "hearing with Parakeet: #{@parakeet}"
+    assert %{"provider" => provider, "model" => @parakeet} = figures
+    assert provider == inspect(Sherpa)
+
+    # The same call, hearing with the recogniser it was pointed at ...
+    assert %{provider: Sherpa, model: @parakeet} = :sys.get_state(pid).stt_settings |> Map.new()
+
+    # ... and held to that recogniser's share of the utterance, since what a final
+    # costs is the new provider's own answer (LAT-9, SHERPA-7).
+    assert :sys.get_state(pid).voice[:stt_budget_ms] == 1200
+
+    # ... and a call still: what is said to it next is transcribed, and answered.
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:audio, _frame}}, 2_000
+  end
+
+  # HEAR-2, HEAR-4: the utterance being transcribed when the switch lands finishes
+  # with the provider it was opened with, and the utterance after it is the new
+  # one's — whose hypotheses are what the page is shown.
+  test "the next utterance is the recogniser the switch named (HEAR-2, HEAR-4)" do
+    {id, _pid} =
+      start_call(stt: [plug: parakeet_service(), timeout_ms: 3_000, partial_interval_ms: 100])
+
+    # The stage the call started with is transcribing this utterance.
+    TestAudio.feed(id, TestAudio.tone(300))
+    assert_receive {:voice, {:partial, %{transcript: text}}}, 500
+    assert text =~ "heard"
+
+    assert {:ok, _text} = Call.choose_hearing(id, parakeet_choice())
+
+    # The utterance ends, and its final is the provider it was opened with ...
+    TestAudio.feed(id, TestAudio.silence(120))
+    assert_receive {:voice, {:final, %{transcript: final}}}, 1_000
+    assert final =~ "heard"
+
+    # ... and once the reply is over — the call is listening again, and not
+    # speaking over what is said to it (TURN-18) — the one after it is
+    # transcribed by the recognition the service answers, which is the
+    # hypothesis the page is shown (XPORT-4, VIEW-2).
+    assert wait_until(fn -> Call.state(id) == :listening end)
+    TestAudio.feed(id, TestAudio.barge_in(300))
+    assert_receive {:voice, {:partial, %{transcript: "hallo"}}}, 5_000
+  end
+
+  # HEAR-5: a recogniser configuration does not offer is refused with the message
+  # saying which ones it offers, and the call goes on hearing with the one it had.
+  test "a recogniser configuration does not offer is refused (HEAR-5)" do
+    {id, pid} = start_call([])
+
+    assert {:error, message} =
+             Call.choose_hearing(id, %{"vendor" => "Parakeet", "model" => "nope"})
+
+    assert message =~ ~s("nope" is not a Parakeet stt model)
+    assert message =~ @parakeet
+
+    assert_receive {:voice, {:log, %{source: "stt", kind: "error", text: line}}}, 1_000
+    assert line == "hearing not changed: " <> message
+
+    assert :sys.get_state(pid).stt_settings[:provider] == FakeSTT
+  end
+
+  # HEAR-6: a provider that could not transcribe now — here a service that does
+  # not have the model — is refused with its own message, and the call keeps the
+  # recogniser it had (PROV-17).
+  test "a provider that could not transcribe now is refused (HEAR-6)" do
+    {id, pid} =
+      start_call(
+        stt: [
+          plug: parakeet_service(["some-other-model"]),
+          timeout_ms: 3_000,
+          partial_interval_ms: 100
+        ]
+      )
+
+    assert {:error, message} = Call.choose_hearing(id, parakeet_choice())
+    assert message =~ "has no recogniser"
+    assert message =~ "some-other-model"
+
+    assert_receive {:voice, {:log, %{source: "stt", kind: "error", text: line}}}, 1_000
+    assert line =~ "hearing not changed"
+
+    assert :sys.get_state(pid).stt_settings[:provider] == FakeSTT
+
+    # And the call still hears: the stage it had transcribes the next utterance.
+    TestAudio.feed(id, TestAudio.tone(300))
+    assert_receive {:voice, {:partial, %{transcript: text}}}, 500
+    assert text =~ "heard"
+  end
+
+  # HEAR-7: the switch is the call's and not the configuration's, so a call
+  # started after it hears with the stage configuration gives (PROV-6).
+  test "a switch changes no configuration (HEAR-7)" do
+    configured = Providers.settings(:stt)
+
+    {id, _pid} =
+      start_call(stt: [plug: parakeet_service(), timeout_ms: 3_000, partial_interval_ms: 100])
+
+    assert {:ok, _text} = Call.choose_hearing(id, parakeet_choice())
+    assert Providers.settings(:stt) == configured
+
+    plain = "call-#{System.unique_integer([:positive])}"
+    {:ok, plain_pid} = Call.start(plain, self(), stages: [])
+    on_exit(fn -> Call.close(plain) end)
+
+    assert %{provider: provider} = :sys.get_state(plain_pid).stt_settings |> Map.new()
+    assert provider == configured[:provider]
+    refute provider == FakeSTT
+  end
+
+  # HEAR-12: a refusal is not the end of anything — the call is still a call, and
+  # what is said to it next is transcribed and answered.
+  test "a refused switch leaves the call hearing (HEAR-12)" do
+    {id, pid} = start_call([])
+
+    assert {:error, _message} = Call.choose_hearing(id, %{"vendor" => "Nope", "model" => "m"})
+    assert Process.alive?(pid)
+
+    TestAudio.feed(id, TestAudio.tone(60))
+    TestAudio.feed(id, TestAudio.silence(120))
+
+    assert_receive {:voice, {:final, %{transcript: text}}}, 1_000
+    assert text =~ "heard"
+    assert_receive {:voice, {:audio, _frame}}, 2_000
+  end
+
+  # HEAR-14: the recogniser is checked off the call's own process, so the call
+  # answers while it is being checked — the audio path never waits for a switch
+  # (LAT-1, LOG-4).
+  test "the call answers while the new recogniser is being checked (HEAR-14)" do
+    {id, _pid} = start_call(stt: [plug: slow_hearing_service(), timeout_ms: 3_000])
+
+    task = Task.async(fn -> Call.choose_hearing(id, parakeet_choice()) end)
+
+    # The service has the request and has not answered it: the switch is being
+    # checked right now.
+    assert_receive {:checking, service}, 1_000
+
+    # And the call is not held by it: it answers what it is asked, at once, and
+    # goes on transcribing with the stage it has.
+    assert Call.state(id) == :idle
+
+    TestAudio.feed(id, TestAudio.tone(300))
+    assert_receive {:voice, {:partial, %{transcript: text}}}, 3_000
+    assert text =~ "heard"
+
+    send(service, :go)
+    assert {:ok, _text} = Task.await(task, 5_000)
+  end
+
+  # HEAR-3: a switch that lands while an utterance is being transcribed does not
+  # rename what was heard before it — the lines of that utterance name the
+  # provider it was opened with, and the switch's own line names the new one
+  # (LOG-9).
+  test "a switch mid-utterance leaves that utterance's lines as they were (HEAR-3)" do
+    session = Session.begin()
+
+    {id, _pid} =
+      start_call(
+        session: session,
+        stt: [plug: parakeet_service(), timeout_ms: 3_000, partial_interval_ms: 100]
+      )
+
+    TestAudio.feed(id, TestAudio.tone(300))
+    assert_receive {:voice, {:partial, %{transcript: text}}}, 500
+    assert text =~ "heard"
+
+    assert {:ok, _text} = Call.choose_hearing(id, parakeet_choice())
+
+    TestAudio.feed(id, TestAudio.silence(120))
+    assert_receive {:voice, {:final, _text}}, 1_000
+
+    lines = await_record(session, id, &Enum.any?(&1, fn line -> line["kind"] == "timing" end))
+
+    heard = Enum.filter(lines, & &1["figures"]["hypothesis"])
+
+    assert Enum.any?(heard, fn line ->
+             line["figures"]["hypothesis"] == "final" and
+               line["figures"]["provider"] ==
+                 inspect(FakeSTT)
+           end)
+
+    # The switch's own line is the one that names the new recogniser.
+    switch = Enum.find(lines, &(&1["text"] == "hearing with Parakeet: #{@parakeet}"))
+    assert switch["figures"]["provider"] == inspect(Sherpa)
   end
 
   test "speech moves the call to listening (TURN-1, TURN-3)", %{id: id} do
@@ -1867,6 +2074,52 @@ defmodule VoiceAssistant.CallTest do
           conn
           |> Plug.Conn.put_resp_content_type("application/octet-stream")
           |> Plug.Conn.send_resp(200, audio)
+      end
+    end
+  end
+
+  defp parakeet_choice, do: %{"vendor" => "Parakeet", "model" => @parakeet}
+
+  # The local speech service standing in for itself (SHERPA-2, PROV-17): what a
+  # switch asks it is an `info` saying which recognisers it has, and what a stage
+  # opened after the switch asks it is a transcript.
+  defp parakeet_service(models \\ [@parakeet]) do
+    fn conn ->
+      case {conn.method, conn.request_path} do
+        {"GET", "/info"} ->
+          conn
+          |> Plug.Conn.put_resp_content_type("application/json")
+          |> Plug.Conn.send_resp(200, Jason.encode!(%{"asr" => %{"models" => models}}))
+
+        {"POST", "/asr"} ->
+          {:ok, _body, conn} = Plug.Conn.read_body(conn)
+
+          conn
+          |> Plug.Conn.put_resp_content_type("application/json")
+          |> Plug.Conn.send_resp(200, ~s({"text": "hallo daar"}))
+      end
+    end
+  end
+
+  # The same service, keeping the request for as long as the test lets it, so that
+  # the call can be asked something while its recogniser is being checked
+  # (HEAR-14).
+  defp slow_hearing_service do
+    test = self()
+
+    fn conn ->
+      send(test, {:checking, self()})
+
+      receive do
+        :go ->
+          conn
+          |> Plug.Conn.put_resp_content_type("application/json")
+          |> Plug.Conn.send_resp(200, Jason.encode!(%{"asr" => %{"models" => [@parakeet]}}))
+      after
+        5_000 ->
+          conn
+          |> Plug.Conn.put_resp_content_type("application/json")
+          |> Plug.Conn.send_resp(200, Jason.encode!(%{"asr" => %{"models" => [@parakeet]}}))
       end
     end
   end

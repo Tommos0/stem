@@ -51,6 +51,51 @@ defmodule VoiceAssistant.Speech.STT.Sherpa do
   @impl true
   def open(owner, tag, settings), do: Stream.start_link(__MODULE__, owner, tag, settings)
 
+  # PROV-17: what a switch asks before it takes it — the service answers who it is
+  # (`info`, SHERPA-2) and says whether it has the model this stage would post to.
+  # Nothing is transcribed and no buffer is sent to find out.
+  @impl true
+  def available(settings) do
+    request =
+      [
+        url: endpoint(settings, "info"),
+        retry: false,
+        receive_timeout: Keyword.get(settings, :timeout_ms, 10_000)
+      ]
+      |> put_plug(settings)
+
+    case Req.get(request) do
+      {:ok, %{status: 200, body: body}} -> loaded(body, settings)
+      {:ok, %{status: status}} -> {:error, unreachable(settings, "it answered #{status}")}
+      {:error, reason} -> {:error, unreachable(settings, inspect(reason))}
+    end
+  end
+
+  # The models the service says it has loaded, which is where a recognition
+  # request's `:model` has to be (SHERPA-2, SHERPA-7).
+  defp loaded(%{"asr" => %{"models" => models}}, settings) when is_list(models) do
+    model = Keyword.fetch!(settings, :model)
+
+    if model in models do
+      :ok
+    else
+      {:error,
+       "the local speech service has no recogniser #{inspect(model)}; it has #{loaded(models)}"}
+    end
+  end
+
+  defp loaded(body, settings) do
+    {:error, unreachable(settings, "its info is not what the service promises: #{inspect(body)}")}
+  end
+
+  defp loaded([]), do: "none loaded"
+  defp loaded(models), do: Enum.join(models, ", ")
+
+  defp unreachable(settings, reason) do
+    "the :stt stage cannot reach the local speech service at " <>
+      "#{Keyword.fetch!(settings, :url)}: #{reason}"
+  end
+
   @impl true
   def transcribe(audio, settings) do
     request =

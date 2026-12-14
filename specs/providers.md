@@ -70,6 +70,12 @@ thing all of them actually have in common.
   `{:reasoning, text}` beside the reply's deltas, piece by piece as the vendor
   writes it, and emits no such event for a stream whose model gives none.
 
+- **PROV-17** A speech-to-text provider answers whether it could transcribe an
+  utterance now — without audio, and without a stage being opened for it — with
+  `:ok` or with the reason it could not, so that a caller may settle a
+  recogniser before it is given one; a provider that does not answer the
+  question is one taken as able (`specs/hearing.md`, HEAR-6).
+
 ## Configuration
 
 One key per stage, so a stage can be pointed at a different account or vendor
@@ -177,6 +183,7 @@ every stage fails on name resolution.
 - `test/voice_assistant/providers_test.exs` (PROV-1, PROV-6, PROV-7, PROV-10, PROV-14, PROV-15) — each stage's provider comes from configuration and the call's own modules name no vendor; a key comes from the stage's options or its configuration, and a missing one is reported by name rather than raised; a stage pointed at a provider other than its configured one takes that provider's own defaults — a local service's address rather than the configured vendor's, and none of that vendor's key — while the stage's `:options` still apply and a stage pointed at the provider it is configured with keeps its configuration; the proxy the environment names becomes the request options the HTTP client takes, and a value that is not a URL is no proxy rather than a crash.
 - `test/voice_assistant/speech/stt_test.exs` (PROV-2, PROV-3, PROV-9, PROV-11) — a stage is opened, fed audio and sends hypotheses before the speech ends, and a final on close of speech; it asks its vendor on `:partial_interval_ms` and waits for an answer rather than asking again for each hypothesis it has emitted; a partial carries only what successive hypotheses agree on, so a vendor that revises an earlier word does not take back a transcript already read, while the final is that vendor's own transcription; closing it abandons the stream with no further events; a provider's failure or malformed hypothesis arrives as an event and never as a crash.
 - `test/voice_assistant/speech/stt/groq_test.exs` (PROV-7, PROV-8, PROV-9) — the request built against an in-process `Plug`: the WAV the audio is wrapped in, the model and the bearer key, and the transcript parsed out of the response; a missing key, an HTTP error and an unexpected payload each come back as an error.
+- `test/voice_assistant/speech/stt/groq_test.exs`, `speech/stt/sherpa_test.exs` (PROV-17) — a provider answers whether it could transcribe now without audio and without a stage: a stage with no key answers the reason it cannot, and one whose service is asked against an in-process `Plug` answers that it could, or says why not when the service does not answer or does not list the model.
 - `test/voice_assistant/chat/llm/openrouter_test.exs` (PROV-16) — a chunk whose
   delta carries the model's reasoning is emitted as `{:reasoning, text}` beside
   the reply's deltas, and a chunk with no reasoning emits none.

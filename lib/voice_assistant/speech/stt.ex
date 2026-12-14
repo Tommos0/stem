@@ -40,6 +40,18 @@ defmodule VoiceAssistant.Speech.STT do
   @optional_callbacks budget: 0
 
   @doc """
+  Whether this provider could transcribe an utterance now (PROV-17).
+
+  A call that is pointed at another recogniser while it runs settles it before it
+  takes it (`specs/hearing.md`, HEAR-6), so the question is the one a key or a
+  service can answer without audio: `:ok`, or the reason it could not, naming
+  what is missing. A provider that does not answer it is one taken as able.
+  """
+  @callback available(settings :: keyword()) :: :ok | {:error, String.t()}
+
+  @optional_callbacks available: 1
+
+  @doc """
   Opens a stream for one utterance, sending `{tag, event}` to `owner`.
 
   A stage that cannot be opened at all — a missing key, say — answers
@@ -58,6 +70,29 @@ defmodule VoiceAssistant.Speech.STT do
   """
   @spec open(module(), pid(), term(), keyword()) :: {:ok, Stream.t()} | {:error, String.t()}
   def open(provider, owner, tag, settings), do: provider.open(owner, tag, settings)
+
+  @doc """
+  Whether `provider` could transcribe an utterance now (PROV-17).
+
+  Nothing is opened and no audio is given to answer it, so a caller may ask
+  before it points a call at the provider. A provider that does not export
+  `available/1` is one taken as able, and one that raises on the question is a
+  reason rather than a crash (PROV-9).
+  """
+  @spec available(module(), keyword()) :: :ok | {:error, String.t()}
+  def available(provider, settings) do
+    if Code.ensure_loaded?(provider) and function_exported?(provider, :available, 1) do
+      try do
+        provider.available(settings)
+      rescue
+        error ->
+          {:error,
+           "#{inspect(provider)} could not say whether it could hear: #{Exception.message(error)}"}
+      end
+    else
+      :ok
+    end
+  end
 
   @doc "Feeds a chunk of the utterance's audio to a stream (PROV-2)."
   @spec push(Stream.t(), binary()) :: :ok

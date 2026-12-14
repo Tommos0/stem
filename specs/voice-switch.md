@@ -112,8 +112,9 @@ are (TOOL-7, CONV-2), and no kind of line is added to it.
 
 ## Out of scope
 
-- Switching a running call's speech to text, model or detector: this is the
-  voice's, and the same shape for another stage is a change of its own.
+- Switching a running call's speech to text, model or detector: speech to text
+  has a spec of its own now (`specs/hearing.md`, HEAR), and the model's and the
+  detector's are changes of their own.
 - Re-speaking a clause in the new voice, or replaying a reply already spoken: a
   switch begins at the next clause.
 - A switch a page sends over the control channel, or a voice picker on the call

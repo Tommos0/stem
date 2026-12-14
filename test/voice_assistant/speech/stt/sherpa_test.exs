@@ -10,6 +10,7 @@ defmodule VoiceAssistant.Speech.STT.SherpaTest do
   alias VoiceAssistant.TestAudio
 
   @url "http://127.0.0.1:5001"
+  @model "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
 
   # SHERPA-6, SHERPA-7, SHERPA-8: the audio goes as the buffer the transport
   # delivers — PCM16 16 kHz mono, unwrapped — with the configured model as a
@@ -135,6 +136,42 @@ defmodule VoiceAssistant.Speech.STT.SherpaTest do
     after
       100 -> Enum.reverse(acc)
     end
+  end
+
+  # PROV-17: what a switch asks before it points a call here — whether the service
+  # this stage would post to has the model, asked of its `info` and nothing else
+  # (SHERPA-2).
+  test "a service that has the model says the stage could transcribe now (PROV-17)" do
+    plug = plug(200, Jason.encode!(%{"asr" => %{"models" => [@model]}}))
+
+    assert Sherpa.available(settings(plug)) == :ok
+
+    assert_receive {:request, "GET", "/info", "", _headers, ""}
+  end
+
+  test "a service without the model says which ones it has (PROV-17)" do
+    plug = plug(200, Jason.encode!(%{"asr" => %{"models" => ["another-model"]}}))
+
+    assert {:error, message} = Sherpa.available(settings(plug))
+    assert message =~ "has no recogniser"
+    assert message =~ @model
+    assert message =~ "another-model"
+  end
+
+  test "a service that does not answer is not reachable, and says where (PROV-17)" do
+    plug = plug(503, ~s({"error": "loading"}))
+
+    assert {:error, message} = Sherpa.available(settings(plug))
+    assert message =~ "cannot reach the local speech service"
+    assert message =~ @url
+    assert message =~ "503"
+  end
+
+  test "an answer that is not the service's info is a reason too (PROV-17)" do
+    plug = plug(200, "not json at all")
+
+    assert {:error, message} = Sherpa.available(settings(plug))
+    assert message =~ "cannot reach the local speech service"
   end
 
   defp settings(plug) do

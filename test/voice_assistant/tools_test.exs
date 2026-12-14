@@ -57,6 +57,22 @@ defmodule VoiceAssistant.ToolsTest do
 
   # VOICE-8, VOICE-15: the tools that change a call's voice and that say what it
   # may speak with are the build's, and they are offered because the grant covers
+  # HEAR-10, HEAR-17: what the build's own grant covers — a call may be pointed at
+  # another recogniser, and may read what it could be pointed at — and a call
+  # granted the clock alone is offered neither, since neither is part of it.
+  test "the hearing's tools are offered by the grant that covers them (HEAR-10, HEAR-17)" do
+    offered = Tools.offered(Tools.settings()) |> Enum.map(& &1["function"]["name"])
+
+    assert "choose_hearing" in offered
+    assert "list_hearings" in offered
+
+    clock_only =
+      Tools.offered(Tools.settings(granted: ["clock:read"])) |> Enum.map(& &1["function"]["name"])
+
+    refute "choose_hearing" in clock_only
+    refute "list_hearings" in clock_only
+  end
+
   # them — so a call whose grant covers the clock alone is offered neither, and a
   # model that asks for one anyway is answered as unavailable.
   test "the voice's tools are offered by the grant that covers them, and by no other (VOICE-8, VOICE-15)" do
